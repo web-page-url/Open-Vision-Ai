@@ -87,6 +87,17 @@ const C = {
   white: new THREE.Color('#FFF6CC'), amber: new THREE.Color('#FFA500'), orange: new THREE.Color('#FF3B00'), gold: new THREE.Color('#FFB52E'),
 };
 
+const motion = { speed: 1.0, tilt: 1.0, nod: 1.0, spark: 1.0, breath: 1.0 };
+
+function setMotion(m) {
+  if (!m || typeof m !== 'object') return;
+  for (const k of ['speed', 'tilt', 'nod', 'spark', 'breath']) {
+    if (typeof m[k] === 'number' && Number.isFinite(m[k])) {
+      motion[k] = Math.max(0.3, Math.min(2.2, m[k]));
+    }
+  }
+}
+
 function setPalette(pal) {
   if (!pal || typeof pal !== 'object') return;
   if (pal.deep) C.deep.set(pal.deep);
@@ -1283,49 +1294,59 @@ function update(dt) {
   if (fx.fast - fx.slow < 0.04 || fx.fast < 0.12) fx.armed = true;
   if (s === 'speaking' && fx.armed && fx.fast - fx.slow > 0.1 && fx.fast > 0.2 && t - fx.lastOnset > 0.09) {
     fx.lastOnset = t; fx.armed = false;
-    fx.kick = Math.min(1.4, fx.kick + 0.5 + 0.6 * fx.fast);
-    fireBurst(faceSyn, 0.35 + 0.45 * v.level, 1.7 + v.mid);
-    if (fx.fast > 0.7 && Math.random() < 0.25) head.pitch.v += 0.3;       // a small emphasis nod on strong syllables
+    fx.kick = Math.min(1.4, fx.kick + (0.5 + 0.6 * fx.fast) * motion.spark);
+    fireBurst(faceSyn, (0.35 + 0.45 * v.level) * motion.spark, (1.7 + v.mid) * motion.speed);
+    if (fx.fast > 0.7 && Math.random() < 0.25) head.pitch.v += 0.3 * motion.nod;       // a small emphasis nod on strong syllables
   }
   fx.kick *= Math.exp(-dt / 0.12);
   fx.nodeKick *= Math.exp(-dt / 0.25);
 
   // thinking: pulses surge up from the chest node, and the core flickers as each one arrives
   if (s === 'thinking' && t >= beh.nextUp) {
-    const speed = 2.4 + Math.random() * 0.8;
-    fireBurst(veinSyn, 1.1, speed);
-    fx.nodeKick = Math.min(1.5, fx.nodeKick + 0.6);
+    const speed = (2.4 + Math.random() * 0.8) * motion.speed;
+    fireBurst(veinSyn, 1.1 * motion.spark, speed);
+    fx.nodeKick = Math.min(1.5, fx.nodeKick + 0.6 * motion.spark);
     beh.arrivals.push(t + veinSyn.reach / speed);
-    beh.nextUp = t + 0.18 + Math.random() * 0.26;
+    beh.nextUp = t + (0.18 + Math.random() * 0.26) / motion.speed;
   }
   while (beh.arrivals.length && beh.arrivals[0] <= t) { beh.arrivals.shift(); fx.kick = Math.min(1.2, fx.kick + 0.35); }
 
   // head: targets per state, followed by critically damped springs; gestures are velocity impulses
-  const w = { idle: 2.2, listening: 5.5, thinking: 3.0, speaking: 4.0 }[s];
+  const w = { idle: 2.2, listening: 5.5, thinking: 3.0, speaking: 4.0 }[s] * motion.speed;
   for (const k in head) head[k].w = w;
   if (s === 'idle') {
-    head.yaw.target = 0.03 * Math.sin(t * 0.21); head.pitch.target = -0.01 + 0.012 * Math.sin(t * 0.17 + 1); head.roll.target = 0.015 * Math.sin(t * 0.13 + 2);
+    head.yaw.target = 0.03 * motion.tilt * Math.sin(t * 0.21 * motion.speed);
+    head.pitch.target = -0.01 + 0.012 * motion.tilt * Math.sin(t * 0.17 * motion.speed + 1);
+    head.roll.target = 0.015 * motion.tilt * Math.sin(t * 0.13 * motion.speed + 2);
   } else if (s === 'listening') {
     if (t >= beh.nextTilt) {
       const side = Math.random() < 0.5 ? -1 : 1;
-      beh.tilt = { yaw: (Math.random() - 0.5) * 0.16, pitch: 0.025 + Math.random() * 0.03, roll: side * (0.03 + Math.random() * 0.05) };
-      beh.nextTilt = t + 1.2 + Math.random() * 1.6;
+      beh.tilt = {
+        yaw: (Math.random() - 0.5) * 0.16 * motion.tilt,
+        pitch: (0.025 + Math.random() * 0.03) * motion.tilt,
+        roll: side * (0.03 + Math.random() * 0.05) * motion.tilt,
+      };
+      beh.nextTilt = t + (1.2 + Math.random() * 1.6) / motion.speed;
     }
     if (t >= beh.nextNod) {
-      head.pitch.v += 0.8 + Math.random() * 0.4;
-      beh.nextNod = t + 2.2 + Math.random() * 2.5;
+      head.pitch.v += (0.8 + Math.random() * 0.4) * motion.nod;
+      beh.nextNod = t + (2.2 + Math.random() * 2.5) / motion.speed;
     }
     head.yaw.target = beh.tilt.yaw; head.pitch.target = beh.tilt.pitch; head.roll.target = beh.tilt.roll;
   } else if (s === 'thinking') {
-    head.yaw.target = 0.12 * beh.look + 0.01 * Math.sin(t * 2.3); head.pitch.target = -0.06 + 0.008 * Math.sin(t * 1.7); head.roll.target = -0.04 * beh.look;
+    head.yaw.target = 0.12 * motion.tilt * beh.look + 0.01 * Math.sin(t * 2.3 * motion.speed);
+    head.pitch.target = -0.06 + 0.008 * Math.sin(t * 1.7 * motion.speed);
+    head.roll.target = -0.04 * motion.tilt * beh.look;
   } else {
-    head.yaw.target = 0.025 * Math.sin(t * 0.6); head.pitch.target = 0.015 * fx.slow; head.roll.target = 0.012 * Math.sin(t * 0.45);
+    head.yaw.target = 0.025 * motion.tilt * Math.sin(t * 0.6 * motion.speed);
+    head.pitch.target = 0.015 * motion.nod * fx.slow;
+    head.roll.target = 0.012 * motion.tilt * Math.sin(t * 0.45 * motion.speed);
   }
   const n = Math.ceil(dt / (1 / 240));
   for (let i = 0; i < n; i++) for (const k in head) head[k].step(dt / n);
   euler.set(head.pitch.x, head.yaw.x, head.roll.x, 'YXZ');
   U.uHeadRot.value.setFromMatrix4(m4.makeRotationFromEuler(euler));
-  U.uBreath.value = Math.sin(t * 2 * Math.PI / 4.6) * (s === 'idle' ? 1 : 0.6);
+  U.uBreath.value = Math.sin(t * 2 * Math.PI / (4.6 / motion.breath)) * (s === 'idle' ? 1 : 0.6);
 
   // camera parallax with the head, so the mountain and dust layers slide against each other
   camera.position.set(CAM.base.x + head.yaw.x * 0.6, CAM.base.y - head.pitch.x * 0.35, CAM.base.z);
@@ -1384,6 +1405,7 @@ addEventListener('message', (e) => {
   if (!OK_PARENT(e.origin)) return;
   if (e.data?.state) setState(e.data.state, 'ultron');
   if (e.data?.palette) setPalette(e.data.palette);
+  if (e.data?.motion) setMotion(e.data.motion);
 });
 
 // ------------------------------------------------------------------------------------------------ sizing & loop
@@ -1412,6 +1434,7 @@ requestAnimationFrame(frame);
 window.Sentinel = {
   setState: (s) => setState(s, 'api'),
   setPalette,
+  setMotion,
   getState: () => st.state,
   debug: { scene, camera, bloom, RIP, U, RADAR, renderer, head, fx, st, get contours() { return contours; } },
 };

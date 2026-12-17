@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DONE_MS, ERROR_MS, ORB_PARAMS, OrbParams, PARAM_NAMES, WAKE_MS, demoFrame, resolveOrbState, splitStatusFrames,
+  DONE_MS, ERROR_MS, ORB_PARAMS, OrbParams, PARAM_NAMES, WAKE_MS, demoFrame, personaDemoStep, resolveOrbState, splitStatusFrames, splitStatusSegments,
   type OrbInputs,
 } from './orbStates';
 
@@ -79,6 +79,29 @@ describe('splitStatusFrames', () => {
   });
 });
 
+describe('splitStatusSegments', () => {
+  it('preserves exact order between multi-speaker council events and text', () => {
+    const chunk =
+      '\x1e{"type":"council","ids":["vision","ultron"]}\n' +
+      '\x1e{"type":"persona","id":"vision","council":true,"persist":false}\n' +
+      'Vision speaks.' +
+      '\x1e{"type":"speaker_end","id":"vision"}\n\n' +
+      '\x1e{"type":"persona","id":"ultron","council":true,"persist":false}\n' +
+      'Ultron replies.';
+    const out = splitStatusSegments(chunk);
+    expect(out.rest).toBe('');
+    expect(out.segments).toEqual([
+      { kind: 'event', event: { type: 'council', ids: ['vision', 'ultron'] } },
+      { kind: 'event', event: { type: 'persona', id: 'vision', council: true, persist: false } },
+      { kind: 'text', text: 'Vision speaks.' },
+      { kind: 'event', event: { type: 'speaker_end', id: 'vision' } },
+      { kind: 'text', text: '\n' },
+      { kind: 'event', event: { type: 'persona', id: 'ultron', council: true, persist: false } },
+      { kind: 'text', text: 'Ultron replies.' },
+    ]);
+  });
+});
+
 describe('demoFrame', () => {
   it('walks every state in order and loops', () => {
     expect(demoFrame(0).state).toBe('idle');
@@ -88,5 +111,13 @@ describe('demoFrame', () => {
     expect(demoFrame(17.5).amp).toBeGreaterThan(0);
     expect(demoFrame(23.0).state).toBe('error');
     expect(demoFrame(24.2 + 0.5).state).toBe('idle');
+  });
+});
+
+describe('personaDemoStep', () => {
+  it('cycles across personas every 3 seconds and wraps cleanly', () => {
+    expect(personaDemoStep(0, 7)).toEqual({ index: 0, local: 0 });
+    expect(personaDemoStep(3.5, 7)).toEqual({ index: 1, local: 0.5 });
+    expect(personaDemoStep(21.5, 7)).toEqual({ index: 0, local: 0.5 });
   });
 });

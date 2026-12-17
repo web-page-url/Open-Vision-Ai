@@ -39,9 +39,10 @@ export type OrbFrame = {
   amp: number;
   /** the user's voice level while listening, 0..1 */
   listen: number;
-  /** seconds since the wake word / the finished reply, or Infinity */
+  /** seconds since the wake word / the finished reply / persona switch, or Infinity */
   sinceWake: number;
   sinceDone: number;
+  sinceSwitch?: number;
   /** accent colour '#rrggbb'; the orb is drawn red and hue-shifted to it */
   accent: string;
 };
@@ -437,6 +438,7 @@ export class NeuralOrb {
   private pulse = 0;
   private ringspin = 0;
   private swirl = 0;
+  private hueTurn: number | null = null;
   private lost = false;
 
   /** Make the renderer, or return null if this browser can't run it. */
@@ -632,10 +634,14 @@ export class NeuralOrb {
     const amp = Math.min(1, Math.max(0, f.amp));
     const vl = Math.min(1, Math.max(0, f.listen));
     const breathe = Math.sin(10 * th);
-    const wk = f.sinceWake >= 0 && f.sinceWake <= 0.6 ? f.sinceWake / 0.6 : -1;
-    const pop = wk >= 0 ? Math.sin(Math.PI * wk) * 0.12 : 0;
+    const sw = f.sinceSwitch ?? Infinity;
+    const swPulse = sw >= 0 && sw <= 0.75 ? sw / 0.75 : -1;
+    const wkRaw = f.sinceWake >= 0 && f.sinceWake <= 0.6 ? f.sinceWake / 0.6 : -1;
+    const wk = wkRaw >= 0 ? wkRaw : swPulse;
+    const pop = (wkRaw >= 0 ? Math.sin(Math.PI * wkRaw) * 0.12 : 0) + (swPulse >= 0 ? Math.sin(Math.PI * swPulse) * 0.15 : 0);
     const sd = f.sinceDone;
-    const flash = sd >= 0 && sd < 1.7 ? smooth(sd / 0.18) * Math.exp(-Math.max(0, sd - 0.18) / 0.35) : 0;
+    const flash = (sd >= 0 && sd < 1.7 ? smooth(sd / 0.18) * Math.exp(-Math.max(0, sd - 0.18) / 0.35) : 0)
+      + (sw >= 0 && sw < 0.9 ? 0.65 * Math.sin(Math.PI * Math.min(1, sw / 0.9)) : 0);
     const R = S * 0.24 * (1 + 0.02 * breathe + 0.1 * amp + pop + 0.04 * heat - 0.05 * flash);
     const C = S / 2;
     const pitch = 0.42 + 0.12 * Math.sin(th);
@@ -708,12 +714,25 @@ export class NeuralOrb {
     bind(0, acc, 'uA');
     bind(1, halfBlur, 'uM');
     bind(2, quarterBlur, 'uW');
-    const turn = hueAngle(f.accent) - ULTRON_RED_HUE;
+    const targetTurn = hueAngle(f.accent) - ULTRON_RED_HUE;
+    if (this.hueTurn === null) {
+      this.hueTurn = targetTurn;
+    } else {
+      const diff = Math.atan2(Math.sin(targetTurn - this.hueTurn), Math.cos(targetTurn - this.hueTurn));
+      const k = 1 - Math.exp(-Math.max(0, Math.min(dt, 0.25)) / 0.16);
+      this.hueTurn += diff * k;
+    }
+    const turn = this.hueTurn;
     const isRed = Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))) < 0.05;
+    const wakeWave = f.sinceWake >= 0 && f.sinceWake <= 0.9
+      ? f.sinceWake / 0.9
+      : sw >= 0 && sw <= 0.9
+        ? sw / 0.9
+        : -1;
     this.set(cp, {
       uRes: [S, S], uC: [C, C], uR: R, uSC: SC, uHeat: heat, uBreathe: breathe, uAmp: amp,
       uCore: p('core') + 1.4 * amp + 2.5 * flash, uGlitch: p('glitch'), uTime: t,
-      uWakeU: f.sinceWake >= 0 && f.sinceWake <= 0.9 ? f.sinceWake / 0.9 : -1,
+      uWakeU: wakeWave,
       uDoneU: sd >= 0 && sd <= 0.9 ? sd / 0.9 : -1,
       uHue: isRed ? [1, 0] : [Math.cos(turn), Math.sin(turn)],
     });

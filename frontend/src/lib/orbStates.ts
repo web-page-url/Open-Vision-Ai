@@ -84,36 +84,54 @@ export class OrbParams {
 export type OrbEvent =
   | { type: 'effort'; level: Effort; round?: number }
   | { type: 'tool'; name: string; phase: 'start' | 'end' }
-  | { type: 'persona'; id: string }
+  | { type: 'council'; ids: string[]; topic?: string }
+  | { type: 'persona'; id: string; council?: boolean; persist?: boolean }
+  | { type: 'speaker_end'; id: string }
+  | { type: 'protocol'; name: string }
   | { type: 'error' };
 
 export const FRAME_MARK = '\x1e';
+
+export type StreamSegment =
+  | { kind: 'text'; text: string }
+  | { kind: 'event'; event: OrbEvent };
+
+/** Split a chunk into ordered text/event segments so multi-speaker boundaries stay exact. */
+export function splitStatusSegments(chunk: string): { segments: StreamSegment[]; rest: string } {
+  const segments: StreamSegment[] = [];
+  let i = 0;
+  for (;;) {
+    const at = chunk.indexOf(FRAME_MARK, i);
+    if (at < 0) {
+      if (i < chunk.length) segments.push({ kind: 'text', text: chunk.slice(i) });
+      return { segments, rest: '' };
+    }
+    if (at > i) segments.push({ kind: 'text', text: chunk.slice(i, at) });
+    const end = chunk.indexOf('\n', at);
+    if (end < 0) return { segments, rest: chunk.slice(at) };
+    try {
+      const ev = JSON.parse(chunk.slice(at + 1, end));
+      if (ev && typeof ev.type === 'string') segments.push({ kind: 'event', event: ev as OrbEvent });
+    } catch {
+      /* a malformed frame is dropped, never shown or spoken */
+    }
+    i = end + 1;
+  }
+}
 
 /**
  * Split a chunk of the reply stream into answer text and status frames.
  * `rest` holds a frame that hasn't fully arrived; pass it back in with the next chunk.
  */
 export function splitStatusFrames(chunk: string): { text: string; events: OrbEvent[]; rest: string } {
+  const { segments, rest } = splitStatusSegments(chunk);
   let text = '';
   const events: OrbEvent[] = [];
-  let i = 0;
-  for (;;) {
-    const at = chunk.indexOf(FRAME_MARK, i);
-    if (at < 0) {
-      text += chunk.slice(i);
-      return { text, events, rest: '' };
-    }
-    text += chunk.slice(i, at);
-    const end = chunk.indexOf('\n', at);
-    if (end < 0) return { text, events, rest: chunk.slice(at) };
-    try {
-      const ev = JSON.parse(chunk.slice(at + 1, end));
-      if (ev && typeof ev.type === 'string') events.push(ev as OrbEvent);
-    } catch {
-      /* a malformed frame is dropped, never shown or spoken */
-    }
-    i = end + 1;
+  for (const seg of segments) {
+    if (seg.kind === 'text') text += seg.text;
+    else events.push(seg.event);
   }
+  return { text, events, rest };
 }
 
 // ---------------------------------------------------------------- preview tour
@@ -146,4 +164,13 @@ export function demoFrame(t: number) {
     sinceWake: state === 'wake' ? local : Infinity,
     sinceDone: state === 'success' ? local : Infinity,
   };
+}
+
+/** Persona showcase index for ?orbdemo=personas (3 s per character). */
+export function personaDemoStep(t: number, count: number, stepSec = 3): { index: number; local: number } {
+  if (count <= 0) return { index: 0, local: 0 };
+  const total = count * stepSec;
+  const wrapped = ((t % total) + total) % total;
+  const index = Math.floor(wrapped / stepSec) % count;
+  return { index, local: wrapped - index * stepSec };
 }

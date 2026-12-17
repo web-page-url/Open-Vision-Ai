@@ -1,10 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Mic, Square } from 'lucide-react';
+import { Check, Mic, Square, Volume2 } from 'lucide-react';
 import { authHeaders } from '../lib/api';
 
 /** First-run tour of the Ultron window; step VOICE records the owner's voiceprint. */
-export const VOICE = 4;
+export const VOICE = 5;
 const MAX_MS = 10000;
+
+export type TourPersona = {
+  id: string;
+  name: string;
+  accent: string;
+  role_badge?: string;
+  tagline: string;
+  greeting: string;
+};
 
 type Clip = { blob: Blob; secs: number };
 type Voice = { lines: string[]; enrolled: boolean } | null;
@@ -27,11 +36,19 @@ export function UltronTour({
   onClose,
   personaName = 'Ultron',
   wakeWord = 'Ultron',
+  activePersonaId = 'ultron',
+  personas = [],
+  onSelectPersona,
+  onPreviewPersona,
 }: {
   start: number;
   onClose: () => void;
   personaName?: string;
   wakeWord?: string;
+  activePersonaId?: string;
+  personas?: TourPersona[];
+  onSelectPersona?: (id: string) => void;
+  onPreviewPersona?: (p: TourPersona) => void;
 }) {
   const SKILLS = buildSkills(wakeWord);
   const [step, setStep] = useState(start);
@@ -42,7 +59,7 @@ export function UltronTour({
       .then((d) => d && setVoice(d))
       .catch(() => undefined);
   }, []);
-  const steps = ['Welcome', 'Talking', 'What I can do', 'Your screen', 'Your voice', 'Ready'];
+  const steps = ['Welcome', 'Choose Your AI', 'Talking', 'What I can do', 'Your screen', 'Your voice', 'Ready'];
   const last = step === steps.length - 1;
   // Skipping or finishing without a voiceprint still asks for one (it's what keeps
   // Ultron from obeying its own voice, videos and other people). "Later" on that step closes.
@@ -63,6 +80,43 @@ export function UltronTour({
         )}
         {step === 1 && (
           <>
+            <h2>Meet Your Mindspace</h2>
+            <p>Pick your starter AI—each has its own voice, color core, and personality. You can also say <b>“Ask Ultron and Jarvis...”</b> to hear them debate together.</p>
+            <div className="jv-tour-roster">
+              {personas.map((item) => (
+                <div
+                  key={item.id}
+                  className={`jv-roster-mini ${item.id === activePersonaId ? 'on' : ''}`}
+                  style={{ '--pcol': item.accent } as React.CSSProperties}
+                >
+                  <button
+                    type="button"
+                    className="jv-roster-pick"
+                    onClick={() => onSelectPersona?.(item.id)}
+                  >
+                    <span className="jv-roster-dot" />
+                    <div>
+                      <strong>{item.name}</strong>
+                      {item.role_badge && <small className="jv-badge">{item.role_badge}</small>}
+                      <span>{item.tagline}</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="jv-icon jv-roster-prev"
+                    onClick={() => onPreviewPersona?.(item)}
+                    aria-label={`Preview ${item.name} voice`}
+                    title={`Hear ${item.name}`}
+                  >
+                    <Volume2 size={15} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        {step === 2 && (
+          <>
             <h2>Talking to me</h2>
             <ul>
               <li>Start with <b>“{wakeWord}”</b> (or any character name when auto-summon is on), then ask. For a minute after I answer, just keep talking.</li>
@@ -73,7 +127,7 @@ export function UltronTour({
             </ul>
           </>
         )}
-        {step === 2 && (
+        {step === 3 && (
           <>
             <h2>What I can do</h2>
             <dl className="jv-skills">
@@ -86,14 +140,14 @@ export function UltronTour({
             </dl>
           </>
         )}
-        {step === 3 && (
+        {step === 4 && (
           <>
             <h2>Your screen</h2>
             <ul>
               <li><b>Left:</b> the transcript of what we said.</li>
               <li><b>Right:</b> System (CPU, memory, graphics, brain speed), Now (what I'm doing) and Self test.</li>
               <li>Click a card's title to fold it away.</li>
-              <li><b>Top right:</b> everything I did, and Settings. Settings can reset your voice and replay this tour.</li>
+              <li><b>Top right:</b> Mindspace roster, activity log, and Settings.</li>
             </ul>
           </>
         )}
@@ -105,7 +159,7 @@ export function UltronTour({
             <ul>
               <li>“{wakeWord}, what's the weather?”</li>
               <li>“{wakeWord}, what's on my screen?”</li>
-              <li>“{wakeWord}, remind me in ten minutes to stretch.”</li>
+              <li>“Ask Ultron and Jarvis what they think of this.”</li>
               <li>“Switch to Friday” (or Jarvis, Vision, Edith, Jocasta, Karen)</li>
             </ul>
             <p>Press <kbd>Space</kbd> to start listening.</p>

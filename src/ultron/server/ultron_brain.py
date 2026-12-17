@@ -30,14 +30,24 @@ from pydantic import BaseModel, Field
 
 from ultron.personas import (
     all_wake_core_pattern,
+    delete_custom_persona,
+    export_persona_dict,
     get_active_persona,
     get_active_persona_id,
+    get_auto_context,
+    get_auto_handoff,
+    get_persona,
     get_summon_any,
     list_personas,
+    parse_council_request,
     resolve_persona_id,
+    save_custom_persona,
     scrub_identity,
     set_active_persona_id,
+    set_auto_context,
+    set_auto_handoff,
     set_summon_any,
+    suggest_context_persona,
 )
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
@@ -48,12 +58,41 @@ CLOUD_MODEL = "ultron-free"
 LOCAL_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
 
-_WAKE_NAMES_RE_STR = all_wake_core_pattern()
-_YES = re.compile(
-    rf"^\s*(yes|yeah|yep|yup|ok(ay)?|sure|send( it| now)?|go ahead|confirm(ed)?|do it|"
-    rf"haan?|ha|ji|bhej( do|o)?|haan bhej( do)?)\b[\s.!,]*(please|sir|boss|(?:{_WAKE_NAMES_RE_STR}))?[\s.!]*$",
-    re.I,
-)
+_WAKE_NAMES_RE_STR = ""
+_YES = re.compile(r"^$")
+_SWITCH_PERSONA_RE = re.compile(r"^$")
+_FILLER = re.compile(r"^$")
+_ASK = re.compile(r"^$")
+
+
+def _refresh_persona_regexes() -> None:
+    global _WAKE_NAMES_RE_STR, _YES, _SWITCH_PERSONA_RE, _FILLER, _ASK
+    _WAKE_NAMES_RE_STR = all_wake_core_pattern()
+    _YES = re.compile(
+        rf"^\s*(yes|yeah|yep|yup|ok(ay)?|sure|send( it| now)?|go ahead|confirm(ed)?|do it|"
+        rf"haan?|ha|ji|bhej( do|o)?|haan bhej( do)?)\b[\s.!,]*(please|sir|boss|(?:{_WAKE_NAMES_RE_STR}))?[\s.!]*$",
+        re.I,
+    )
+    _SWITCH_PERSONA_RE = re.compile(
+        rf"^\W*(?:(?:hey|hi|ok|okay)\s+)?(?:(?:{_WAKE_NAMES_RE_STR})[,:\s]+)?(?:please\s+|can you\s+|could you\s+)?"
+        rf"(?:(?:switch|change|swap|talk|speak)\s+(?:over\s+)?(?:to\s+)?(?:persona\s+|character\s+)?"
+        rf"|(?:activate|summon|call|wake\s+up)\s+)"
+        rf"({_WAKE_NAMES_RE_STR})\b[.!]?\W*$",
+        re.I,
+    )
+    _FILLER = re.compile(
+        rf"^\W*((hey|ok|okay)\s+)?((?:{_WAKE_NAMES_RE_STR})\W+)?"
+        rf"(please\s+|can you\s+|could you\s+)?|"
+        rf"\W*(please|(?:{_WAKE_NAMES_RE_STR})|sir|boss)?\W*$",
+        re.I,
+    )
+    _ASK = re.compile(
+        rf"^\W*((hey|ok|okay)\s+)?((?:{_WAKE_NAMES_RE_STR})\W+)?((can|could|would|will) you\s+|please\s+)*"
+        r"((tell|show|give) me|let me know|find( out)?|check|look up|search( for| the web for)?)?\s*",
+        re.I,
+    )
+
+
 _NO = re.compile(r"^\s*(no|nope|nah|cancel|stop|don'?t|mat|nahi|rehne do)\b", re.I)
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Reserved/placeholder domains (RFC 2606) the model invents when it lacks an address.
@@ -66,6 +105,8 @@ _PLACEHOLDER = re.compile(
 # (a lost draft is just never sent, which is the safe failure).
 _DRAFTS: dict[str, dict[str, str]] = {}
 _FINAL: dict[str, str] = {}  # conversation id -> private local answer to show as-is
+_PENDING_PROTOCOL: dict[str, str] = {}
+_LAST_CONTEXT_BUCKET = {"bucket": ""}
 
 TOOLS = [
     {
@@ -154,8 +195,9 @@ TOOLS = [
         "function": {
             "name": "switch_persona",
             "description": (
-                "Switch the active AI character/persona (supported: ultron, jarvis, friday, "
-                "vision, edith, jocasta, karen). Changes voice, theme color, wake word, and personality."
+                "Switch the active AI character/persona (e.g. ultron, jarvis, friday, "
+                "vision, edith, jocasta, karen, or any imported custom persona). "
+                "Set handoff=true when passing the mic mid-task so the new persona answers the user's request."
             ),
             "parameters": {
                 "type": "object",
@@ -163,7 +205,11 @@ TOOLS = [
                     "persona": {
                         "type": "string",
                         "description": "Target persona name or ID (e.g. friday, jarvis, vision, edith, jocasta, karen, ultron)",
-                    }
+                    },
+                    "handoff": {
+                        "type": "boolean",
+                        "description": "True when handing off a task so the new persona finishes answering; false for a plain switch.",
+                    },
                 },
                 "required": ["persona"],
             },
@@ -402,8 +448,16 @@ def _bugbounty_enabled() -> bool:
 
 def _guard_prompt(persona_obj=None) -> str:
     p = persona_obj or get_active_persona()
+    banter = f" {p.banter_note}" if p.banter_note else ""
+    handoff = (
+        " Auto-handoff is enabled: if a request strongly fits another specialist AI "
+        "(e.g. Jocasta or Ultron for bug-bounty security recon, F.R.I.D.A.Y. for fast dev/PC ops, "
+        "Vision for deep philosophical reflection), call switch_persona with handoff=true to pass the mic."
+        if get_auto_handoff()
+        else ""
+    )
     return (
-        f"{p.system_prompt} Never call yourself Nemotron, Gemini, Qwen, Gemma, or any model name. "
+        f"{p.system_prompt}{banter}{handoff} Never call yourself Nemotron, Gemini, Qwen, Gemma, or any model name. "
         + _GUARD_INTRO
         + (_GUARD_DESKTOP if desktop_control_enabled() else "")
         + _GUARD_CORE_TOOLS
@@ -491,17 +545,20 @@ def _local_stream(messages: list[dict[str, Any]]):
     return msg
 
 
-def _chat_stream(messages: list[dict[str, Any]]):  # -> Generator[str, None, dict]
-    """Streamed completion with tools: yields text deltas, returns the full
+def _chat_stream(
+    messages: list[dict[str, Any]], *, tools: bool = True
+):  # -> Generator[str, None, dict]
+    """Streamed completion with optional tools: yields text deltas, returns the full
     message (content + tool_calls). Local model if the cloud fails first."""
-    body = {
+    body: dict[str, Any] = {
         "model": CLOUD_MODEL,
         "messages": messages,
         "max_tokens": 700,
         "reasoning_effort": "none",
         "stream": True,
-        "tools": _tools(),
     }
+    if tools:
+        body["tools"] = _tools()
     content, calls = "", {}
     try:
         with httpx.stream(
@@ -573,9 +630,14 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
             raw_target = str(args.get("persona", "")).strip()
             pid = resolve_persona_id(raw_target)
             if pid is None:
-                return f"Unknown persona '{raw_target}'. Available: ultron, jarvis, friday, vision, edith, jocasta, karen."
+                return f"Unknown persona '{raw_target}'."
             new_p = set_active_persona_id(pid)
             _DRAFTS.pop(conv, None)
+            if args.get("handoff"):
+                return (
+                    f"Handed off to {new_p.name}. Continue answering the user's request directly "
+                    f"in {new_p.name}'s voice ({new_p.tagline})."
+                )
             _FINAL[conv] = new_p.greeting
             return new_p.greeting
         if name == "get_weather":
@@ -750,15 +812,43 @@ _TEXT_CALL_START = re.compile(r"<(tool_call|function=)")
 # A local LLM was measured slower than the cloud here (2.6 s vs 0.8 s to first
 # word on a GTX 1650), so plain pattern matching is the fast path. Patterns are
 # anchored to the whole sentence: anything longer or compound goes to the cloud.
-_SWITCH_PERSONA_RE = re.compile(
-    rf"^\W*(?:(?:hey|hi|ok|okay)\s+)?(?:(?:{_WAKE_NAMES_RE_STR})[,:\s]+)?(?:please\s+|can you\s+|could you\s+)?"
-    rf"(?:(?:switch|change|swap|talk|speak)\s+(?:over\s+)?(?:to\s+)?(?:persona\s+|character\s+)?"
-    rf"|(?:activate|summon|call|wake\s+up)\s+)"
-    rf"({_WAKE_NAMES_RE_STR})\b[.!]?\W*$",
-    re.I,
-)
 _N = r"(\d{1,3})\s*(%|percent)?"
 _VOICE_SETUP = {"at": 0.0}  # the Ultron window opens its voice setup when this moves
+
+
+def _run_protocol(conv: str, kind: str) -> str:
+    from ultron.server import sentinel_mode
+
+    if kind == "house_party":
+        _PENDING_PROTOCOL[conv] = "house_party"
+        return "House Party Protocol initiated. Mindspace roster online."
+    if kind == "night":
+        set_active_persona_id("vision")
+        sentinel_mode.set_look("orb")
+        _DRAFTS.pop(conv, None)
+        _PENDING_PROTOCOL[conv] = "night"
+        return "Night protocol engaged. Quiet watch active."
+    set_active_persona_id("ultron")
+    sentinel_mode.set_look("humanoid")
+    _DRAFTS.pop(conv, None)
+    _PENDING_PROTOCOL[conv] = "red_alert"
+    return "Red Alert engaged. Tactical systems online."
+
+
+_PROTOCOL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (
+        re.compile(r"(?:activate|run|engage|initiate|start)?\s*house\s+party\s+protocol", re.I),
+        "house_party",
+    ),
+    (
+        re.compile(r"(?:activate|run|engage|initiate|start)?\s*(?:night|quiet)\s+protocol", re.I),
+        "night",
+    ),
+    (
+        re.compile(r"(?:activate|run|engage|initiate|start)?\s*(?:red\s+alert|tactical\s+protocol)", re.I),
+        "red_alert",
+    ),
+]
 
 
 def _voice_setup() -> str:
@@ -882,20 +972,15 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
 ]
 
 
-_FILLER = re.compile(
-    rf"^\W*((hey|ok|okay)\s+)?((?:{_WAKE_NAMES_RE_STR})\W+)?"
-    rf"(please\s+|can you\s+|could you\s+)?|"
-    rf"\W*(please|(?:{_WAKE_NAMES_RE_STR})|sir|boss)?\W*$",
-    re.I,
-)
-
-
 def _instant(conv: str, said: str) -> str | None:
     m_switch = _SWITCH_PERSONA_RE.fullmatch(said.strip())
     if m_switch:
         result = _run_tool(conv, "switch_persona", {"persona": m_switch.group(1)}, said)
         return _FINAL.pop(conv, result)
     text = _FILLER.sub("", said.strip())
+    for p_re, p_kind in _PROTOCOL_PATTERNS:
+        if p_re.fullmatch(text):
+            return _run_protocol(conv, p_kind)
     for pat, act in _INSTANT:
         m = pat.fullmatch(text)
         if not m:
@@ -956,11 +1041,6 @@ _LIVE_Q = re.compile(
     r"|when was|where is|how much|how many)\b",
     re.I,
 )
-_ASK = re.compile(
-    rf"^\W*((hey|ok|okay)\s+)?((?:{_WAKE_NAMES_RE_STR})\W+)?((can|could|would|will) you\s+|please\s+)*"
-    r"((tell|show|give) me|let me know|find( out)?|check|look up|search( for| the web for)?)?\s*",
-    re.I,
-)
 # Questions about the user, this PC or Ultron's own tools are not web questions.
 _PERSONAL = re.compile(
     r"\b(my|me|mine|i|i'?m|you|your|yourself|remind\w*|remember|e-?mails?|mail|inbox|"
@@ -968,6 +1048,8 @@ _PERSONAL = re.compile(
     r"bug bounty|time is it|the time|date today)\b",
     re.I,
 )
+
+_refresh_persona_regexes()
 
 
 def _prefetch(conv: str, said: str) -> str | None:
@@ -1001,12 +1083,13 @@ def _scrub_stream(events):
     """Buffer token deltas enough to scrub multi-word/split model identities cleanly."""
     buf = ""
     keep_tail = 48
+    stream_persona = None
 
     def flush(force: bool = False):
         nonlocal buf
         if not buf:
             return []
-        active = get_active_persona()
+        active = stream_persona or get_active_persona()
         if force:
             out = scrub_identity(buf, persona=active)
             buf = ""
@@ -1034,9 +1117,66 @@ def _scrub_stream(events):
         else:
             for piece in flush(True):
                 yield piece
+            if item.get("type") == "persona" and isinstance(item.get("id"), str):
+                stream_persona = get_persona(item["id"])
             yield item
     for piece in flush(True):
         yield piece
+
+
+def _council_events(
+    pids: list[str], topic: str, *, local_only: bool = False
+):
+    """Stream a sequential multi-persona Mindspace council/debate."""
+    orig_pid = get_active_persona_id()
+    prior_turns: list[str] = []
+    yield {"type": "effort", "level": "normal", "round": 0}
+    yield {"type": "council", "ids": pids, "topic": topic}
+    for idx, pid in enumerate(pids):
+        cp = get_persona(pid)
+        yield {"type": "persona", "id": cp.id, "council": True, "persist": False}
+        prior_ctx = (
+            "\nPrevious Mindspace speakers:\n" + "\n".join(prior_turns)
+            if prior_turns
+            else ""
+        )
+        convo = [
+            {
+                "role": "system",
+                "content": (
+                    f"{cp.system_prompt} {cp.banter_note} "
+                    "You are in a brief live Mindspace council with the other AIs. "
+                    "Answer the user directly in 1 to 2 crisp, spoken sentences with no markdown or lists. "
+                    "If another AI spoke before you, react briefly in character."
+                ),
+            },
+            {"role": "user", "content": cp.few_shot_q},
+            {"role": "assistant", "content": cp.few_shot_a},
+            {
+                "role": "user",
+                "content": f"{topic}{prior_ctx}",
+            },
+        ]
+        gen = _local_stream(convo) if local_only else _chat_stream(convo, tools=False)
+        spoken = ""
+        while True:
+            try:
+                delta = next(gen)
+            except StopIteration as stop:
+                msg = stop.value or {}
+                if not spoken and msg.get("content"):
+                    spoken = msg["content"]
+                    yield spoken
+                break
+            spoken += delta
+            yield delta
+        clean_turn = scrub_identity(spoken.strip(), persona=cp)
+        if clean_turn:
+            prior_turns.append(f"{cp.name}: {clean_turn}")
+        yield {"type": "speaker_end", "id": cp.id}
+        if idx < len(pids) - 1:
+            yield "\n"
+    yield {"type": "persona", "id": orig_pid, "council": False, "persist": False}
 
 
 def reply_events(
@@ -1075,7 +1215,16 @@ def _reply_events_raw(
         new_pid = get_active_persona_id()
         if new_pid != prev_pid:
             yield {"type": "persona", "id": new_pid}
+        proto = _PENDING_PROTOCOL.pop(conv, None)
+        if proto:
+            yield {"type": "protocol", "name": proto}
         yield quick
+        return
+
+    council = parse_council_request(last)
+    if council is not None:
+        pids, topic = council
+        yield from _council_events(pids, topic, local_only=local_only)
         return
 
     from ultron.server import assistant_tools
@@ -1195,6 +1344,10 @@ def _reply_events_raw(
             result = _run_tool(conv, fn.get("name", ""), args, last)
             new_pid = get_active_persona_id()
             if new_pid != prev_pid:
+                convo[0]["content"] = (
+                    f"{_guard_prompt(get_persona(new_pid))}{memory} "
+                    f"Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}."
+                )
                 yield {"type": "persona", "id": new_pid}
             yield {"type": "tool", "name": fn.get("name", ""), "phase": "end"}
             logger.warning(
@@ -1373,6 +1526,8 @@ def ultron_speak(req: _SpeakRequest, request: Request) -> Response:
 class _PersonaRequest(BaseModel):
     id: str | None = None
     summon_any: bool | None = None
+    auto_handoff: bool | None = None
+    auto_context: bool | None = None
 
 
 @ultron_router.get("/v1/ultron/personas")
@@ -1382,16 +1537,22 @@ def ultron_personas(request: Request) -> dict[str, Any]:
     return {
         "active": get_active_persona_id(),
         "summon_any": get_summon_any(),
+        "auto_handoff": get_auto_handoff(),
+        "auto_context": get_auto_context(),
         "personas": [p.to_public_dict() for p in list_personas()],
     }
 
 
 @ultron_router.post("/v1/ultron/persona")
 def ultron_persona_set(req: _PersonaRequest, request: Request) -> dict[str, Any]:
-    """Switch active persona and/or update auto-summon setting."""
+    """Switch active persona and/or update persona automation toggles."""
     _check(request, json_body=True)
     if req.summon_any is not None:
         set_summon_any(req.summon_any)
+    if req.auto_handoff is not None:
+        set_auto_handoff(req.auto_handoff)
+    if req.auto_context is not None:
+        set_auto_context(req.auto_context)
     if req.id is not None:
         try:
             p = set_active_persona_id(req.id)
@@ -1403,7 +1564,52 @@ def ultron_persona_set(req: _PersonaRequest, request: Request) -> dict[str, Any]
     return {
         "active": p.id,
         "summon_any": get_summon_any(),
+        "auto_handoff": get_auto_handoff(),
+        "auto_context": get_auto_context(),
         "persona": p.to_public_dict(),
+    }
+
+
+@ultron_router.post("/v1/ultron/personas/import")
+def ultron_persona_import(body: dict[str, Any], request: Request) -> dict[str, Any]:
+    """Validate and save a custom voice/HUD persona JSON."""
+    _check(request, json_body=True)
+    try:
+        p = save_custom_persona(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _refresh_persona_regexes()
+    return {
+        "persona": p.to_public_dict(),
+        "personas": [item.to_public_dict() for item in list_personas()],
+    }
+
+
+@ultron_router.get("/v1/ultron/personas/{persona_id}/export")
+def ultron_persona_export(persona_id: str, request: Request) -> dict[str, Any]:
+    """Export a persona definition as portable JSON."""
+    _check(request)
+    try:
+        return export_persona_dict(persona_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@ultron_router.delete("/v1/ultron/personas/{persona_id}")
+def ultron_persona_delete(persona_id: str, request: Request) -> dict[str, Any]:
+    """Delete a custom persona JSON (built-in personas cannot be deleted)."""
+    _check(request)
+    try:
+        deleted = delete_custom_persona(persona_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Custom persona not found")
+    _refresh_persona_regexes()
+    return {
+        "deleted": persona_id,
+        "active": get_active_persona_id(),
+        "personas": [item.to_public_dict() for item in list_personas()],
     }
 
 
@@ -1532,6 +1738,37 @@ def ultron_presence_set(request: Request, body: dict[str, Any]) -> dict[str, Any
     return {"ok": True}
 
 
+def _maybe_apply_auto_context() -> None:
+    if not get_auto_context():
+        _LAST_CONTEXT_BUCKET["bucket"] = ""
+        return
+    try:
+        from ultron.server import app_tracker
+
+        app_name = app_tracker._current or ""
+    except Exception:
+        app_name = ""
+    bb_active = False
+    if _bugbounty_enabled():
+        try:
+            from ultron.server import bugbounty
+
+            bb_active = bool(bugbounty.summary().get("active"))
+        except Exception:
+            bb_active = False
+    suggestion = suggest_context_persona(
+        app_name, bugbounty_active=bb_active, hour=datetime.now().hour
+    )
+    if suggestion is None:
+        _LAST_CONTEXT_BUCKET["bucket"] = ""
+        return
+    bucket, target_pid = suggestion
+    if bucket != _LAST_CONTEXT_BUCKET["bucket"]:
+        _LAST_CONTEXT_BUCKET["bucket"] = bucket
+        if target_pid != get_active_persona_id():
+            set_active_persona_id(target_pid)
+
+
 @ultron_router.get("/v1/ultron/events")
 def ultron_events(
     request: Request, client: str = "hud", listening: bool = False
@@ -1545,6 +1782,7 @@ def ultron_events(
 
     if client == "hud" and listening:
         assistant_tools._HUD_LISTENING["at"] = _time.time()
+    _maybe_apply_auto_context()
     # A HUD tab that isn't listening leaves events for the desktop app to speak.
     take = client != "hud" or listening
     from ultron.server import sentinel_mode
@@ -1556,6 +1794,8 @@ def ultron_events(
         "voice_setup_at": _VOICE_SETUP["at"],
         "persona": get_active_persona_id(),
         "summon_any": get_summon_any(),
+        "auto_handoff": get_auto_handoff(),
+        "auto_context": get_auto_context(),
     }
 
 

@@ -310,9 +310,9 @@ class Mouth:
     def __init__(self, settings: dict, persona_fn=None):
         self.s = settings
         self._persona_fn = persona_fn or get_active_persona
-        self.q: queue.Queue[tuple[int, str]] = queue.Queue()
+        self.q: queue.Queue[tuple[int, str, str | None]] = queue.Queue()
         # Sentences are synthesized one ahead of playback, so there's no gap between them.
-        self.ready: queue.Queue[tuple[int, str, object]] = queue.Queue()
+        self.ready: queue.Queue[tuple[int, str, object, str | None]] = queue.Queue()
         self.gen = 0
         self.busy = False
         self.last_spoke = 0.0
@@ -325,9 +325,9 @@ class Mouth:
         threading.Thread(target=self._synth, daemon=True, name="ultron-voice").start()
         threading.Thread(target=self._loop, daemon=True, name="ultron-mouth").start()
 
-    def say(self, text: str) -> None:
+    def say(self, text: str, persona_id: str | None = None) -> None:
         if re.search(r"[a-z0-9]", text, re.I):
-            self.q.put((self.gen, text))
+            self.q.put((self.gen, text, persona_id))
 
     def stop(self) -> None:
         import sounddevice as sd
@@ -348,10 +348,10 @@ class Mouth:
     def speaking(self) -> bool:
         return self.busy or not self.q.empty() or not self.ready.empty()
 
-    def _edge(self, text: str) -> np.ndarray | None:
+    def _edge(self, text: str, persona_id: str | None = None) -> np.ndarray | None:
         from ultron import ultron_voice
 
-        p = self._persona_fn()
+        p = get_persona(persona_id) if persona_id else self._persona_fn()
         return ultron_voice.synth(
             text, self.s.get("voice") or None, persona_id=p.id
         )
@@ -386,31 +386,32 @@ class Mouth:
         except Exception:
             pass
 
-    def _local(self, text: str, gen: int) -> None:
+    def _local(self, text: str, gen: int, persona_id: str | None = None) -> None:
         import comtypes.client
 
         if self._sapi is None:
             self._sapi = comtypes.client.CreateObject("SAPI.SpVoice")
-        self._pick_sapi_voice(self._persona_fn())
+        p = get_persona(persona_id) if persona_id else self._persona_fn()
+        self._pick_sapi_voice(p)
         self._sapi.Speak(text, 1)  # async
         while gen == self.gen and not self._sapi.WaitUntilDone(100):
             pass
 
     def _synth(self) -> None:
         while True:
-            gen, text = self.q.get()
+            gen, text, pid = self.q.get()
             if gen != self.gen:
                 continue
             audio = None
             if not self.s["private_voice"]:
                 try:
-                    audio = self._edge(text)
+                    audio = self._edge(text, pid)
                 except Exception as exc:
                     log.warning(
                         "Online voice failed (%s); using the offline voice",
                         type(exc).__name__,
                     )
-            self.ready.put((gen, text, audio))
+            self.ready.put((gen, text, audio, pid))
 
     def _loop(self) -> None:
         import comtypes
@@ -418,7 +419,7 @@ class Mouth:
 
         comtypes.CoInitialize()
         while True:
-            gen, text, audio = self.ready.get()
+            gen, text, audio, pid = self.ready.get()
             if gen != self.gen:
                 continue
             self.busy = True
@@ -430,7 +431,7 @@ class Mouth:
                             sd.play(*audio)
                             sd.wait()
                     else:
-                        self._local(text, gen)
+                        self._local(text, gen, pid)
             except Exception:
                 log.warning("Speaking failed", exc_info=True)
             finally:
@@ -470,34 +471,59 @@ class Brain:
             *self.history[-12:],
         ]
         gen = self.mouth.gen
-        full = pending = ""
+        full = pending = frame_buf = ""
         try:
             with httpx.stream(
                 "POST",
                 f"{API}/v1/ultron/reply/stream",
                 timeout=180,
-                json={"conversation_id": "desktop", "messages": messages},
+                json={"conversation_id": "desktop", "messages": messages, "events": True},
             ) as r:
                 r.raise_for_status()
-                # Re-read persona in case switch_persona tool / instant command fired server-side
-                latest = get_active_persona()
-                if self.app is not None and latest.id != self.app.persona.id:
-                    self.app.set_persona(latest.id, sync_server=False)
-                p = latest
                 for delta in r.iter_text():
                     if gen != self.mouth.gen:  # interrupted
                         break
-                    full += delta
-                    pending += delta
+                    frame_buf += delta
+                    # Split optional \x1e{json}\n event frames from spoken text
+                    while "\x1e" in frame_buf:
+                        pre, rest = frame_buf.split("\x1e", 1)
+                        if pre:
+                            full += pre
+                            pending += pre
+                        if "\n" not in rest:
+                            frame_buf = "\x1e" + rest
+                            break
+                        raw_ev, frame_buf = rest.split("\n", 1)
+                        try:
+                            ev = json.loads(raw_ev)
+                        except ValueError:
+                            ev = None
+                        if isinstance(ev, dict):
+                            if ev.get("type") == "speaker_end" and pending.strip():
+                                self.mouth.say(_persona(pending, p), persona_id=p.id)
+                                pending = ""
+                            elif ev.get("type") == "persona" and isinstance(ev.get("id"), str):
+                                if pending.strip():
+                                    self.mouth.say(_persona(pending, p), persona_id=p.id)
+                                    pending = ""
+                                next_p = get_persona(ev["id"])
+                                if ev.get("persist", True) and self.app is not None and next_p.id != self.app.persona.id:
+                                    self.app.set_persona(next_p.id, sync_server=False)
+                                p = next_p
+                    else:
+                        if frame_buf:
+                            full += frame_buf
+                            pending += frame_buf
+                            frame_buf = ""
                     while m := re.match(r"^([\s\S]*?[.!?…।])(\s+)", pending):
-                        self.mouth.say(_persona(m.group(1), p))
+                        self.mouth.say(_persona(m.group(1), p), persona_id=p.id)
                         pending = pending[m.end() :]
         except Exception as exc:
             log.warning("Brain request failed: %s", exc)
             full = full or p.error_reply
             pending = pending or full
-        if gen == self.mouth.gen:
-            self.mouth.say(_persona(pending, p))
+        if gen == self.mouth.gen and pending.strip():
+            self.mouth.say(_persona(pending, p), persona_id=p.id)
         # History goes back to the cloud, so it keeps "my creator" (no name).
         self.history.append({"role": "assistant", "content": full.strip()})
         return full

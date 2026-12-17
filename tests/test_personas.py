@@ -12,6 +12,7 @@ from ultron import personas
 @pytest.fixture
 def isolated_prefs(tmp_path, monkeypatch):
     monkeypatch.setattr(personas, "_PREF_FILE", tmp_path / "persona.json")
+    monkeypatch.setattr(personas, "_CUSTOM_DIR", tmp_path / "voice_personas")
 
 
 def test_all_seven_personas_valid():
@@ -101,3 +102,67 @@ def test_scrub_identity_for_each_persona():
     assert "NVIDIA" not in out
     assert "Karen" in out
     assert "created by Anubhav" in out
+
+
+def test_built_in_personas_include_engagement_metadata():
+    for p in personas.PERSONAS.values():
+        assert p.role_badge
+        assert p.banter_note
+        assert p.brief_style
+        assert {"speed", "tilt", "nod", "spark", "breath"}.issubset(p.sentinel_motion)
+        assert p.chime.get("freqs")
+
+
+def test_parse_council_request():
+    res = personas.parse_council_request("Ask Ultron and Jarvis what they think about microservices")
+    assert res is not None
+    pids, _ = res
+    assert pids == ["ultron", "jarvis"]
+
+    res2 = personas.parse_council_request("Debate Friday vs Vision on remote work")
+    assert res2 is not None
+    assert res2[0] == ["friday", "vision"]
+
+    # Must not hijack normal single-persona or weekday phrases
+    assert personas.parse_council_request("Hey Ultron, remind me on Friday") is None
+    assert personas.parse_council_request("Switch to Jarvis") is None
+
+
+def test_suggest_context_persona():
+    assert personas.suggest_context_persona("Burp Suite", bugbounty_active=False, hour=14) == ("security", "jocasta")
+    assert personas.suggest_context_persona("Notepad", bugbounty_active=True, hour=14) == ("security", "jocasta")
+    assert personas.suggest_context_persona("VS Code", bugbounty_active=False, hour=14) == ("dev", "friday")
+    assert personas.suggest_context_persona("Notepad", bugbounty_active=False, hour=23) == ("night", "vision")
+    assert personas.suggest_context_persona("Notepad", bugbounty_active=False, hour=14) is None
+
+
+def test_custom_persona_crud_and_prefs(isolated_prefs):
+    assert personas.get_auto_handoff() is False
+    assert personas.get_auto_context() is False
+    assert personas.set_auto_handoff(True) is True
+    assert personas.set_auto_context(True) is True
+    assert personas.get_auto_handoff() is True
+    assert personas.get_auto_context() is True
+
+    created = personas.save_custom_persona({
+        "id": "tars",
+        "name": "TARS",
+        "accent": "#8fa8ff",
+        "role_badge": "Tactical",
+        "tagline": "Humor setting 75%",
+        "wake_words": ["TARS", "Hey TARS"],
+        "greeting": "TARS online.",
+    })
+    assert created.custom is True
+    assert personas.get_persona("tars").name == "TARS"
+    exported = personas.export_persona_dict("tars")
+    assert exported["id"] == "tars"
+    assert exported["accent"] == "#8fa8ff"
+
+    with pytest.raises(ValueError):
+        personas.save_custom_persona({"id": "ultron", "name": "Clone"})
+    with pytest.raises(ValueError):
+        personas.delete_custom_persona("jarvis")
+
+    assert personas.delete_custom_persona("tars") is True
+    assert personas.resolve_persona_id("tars") is None

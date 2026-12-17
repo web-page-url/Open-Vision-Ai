@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router';
-import { History, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
+import { Check, Copy, Download, History, Mic, MicOff, Send, Settings2, Sparkles, Square, Trash2, Upload, Users, Volume2, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { NeuralOrb } from '../lib/neuralOrb';
-import { UltronTour, VOICE } from '../components/UltronTour';
-import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
+import { UltronTour, VOICE, type TourPersona } from '../components/UltronTour';
+import { CouncilStage } from '../components/CouncilStage';
+import { OrbParams, demoFrame, personaDemoStep, resolveOrbState, splitStatusSegments, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
+import { playPersonaChime, type ChimeSpec } from '../lib/personaAudio';
 
 /**
  * Ultron voice mode — a holographic HUD around a reactive core.
@@ -40,10 +42,13 @@ type PersonaMeta = {
   name: string;
   spaced_name: string;
   tagline: string;
+  role_badge?: string;
   call_me_default: string;
   accent: string;
   rgb: number[];
   sentinel_palette: SentinelPalette;
+  sentinel_motion?: Record<string, number>;
+  chime?: ChimeSpec;
   voice_en: string;
   browser_voice_hints: string[];
   kokoro_voice: string;
@@ -56,6 +61,7 @@ type PersonaMeta = {
   system_prompt: string;
   few_shot_q: string;
   few_shot_a: string;
+  custom?: boolean;
 };
 
 const DEFAULT_PERSONA: PersonaMeta = {
@@ -63,6 +69,7 @@ const DEFAULT_PERSONA: PersonaMeta = {
   name: 'Ultron',
   spaced_name: 'U·L·T·R·O·N',
   tagline: 'Crimson tactical intellect — calm, dramatic, fiercely capable',
+  role_badge: 'Tactical',
   call_me_default: 'sir',
   accent: '#ff2a1f',
   rgb: [255, 42, 31],
@@ -78,6 +85,8 @@ const DEFAULT_PERSONA: PersonaMeta = {
     bg2: '#0d0104',
     text: '#ffb3a8',
   },
+  sentinel_motion: { speed: 0.78, tilt: 0.85, nod: 0.9, spark: 1.35, breath: 0.85 },
+  chime: { wave: 'sawtooth', freqs: [140, 105, 210], dur: 0.36 },
   voice_en: 'en-US-ChristopherNeural',
   browser_voice_hints: ['Christopher', 'Ryan', 'Thomas', 'George', 'en-GB'],
   kokoro_voice: 'bm_george',
@@ -115,6 +124,12 @@ const PERSONA_ACCENT: Record<string, Accent> = {
   karen: 'coral',
 };
 
+function resolveAccentHex(accentKey: string, persona: PersonaMeta): string {
+  if (accentKey in ACCENTS) return ACCENTS[accentKey as Accent].c;
+  if (/^#[0-9a-f]{6}$/i.test(accentKey)) return accentKey;
+  return persona.accent || ACCENTS.ultron.c;
+}
+
 const KOKORO_VOICES = [
   ['bm_george', 'George — British male'],
   ['bm_lewis', 'Lewis — British male'],
@@ -127,7 +142,7 @@ const KOKORO_VOICES = [
 ] as const;
 
 type Settings = {
-  accent: Accent;
+  accent: string;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
   lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN';
   engine: 'ultron' | 'browser' | 'kokoro';
@@ -210,7 +225,7 @@ function loadSettings(): Settings {
     const saved = JSON.parse(localStorage.getItem('ultron.settings') || '{}');
     // One-time migration from legacy v1 settings only; never overwrite user/persona choices afterward.
     if (!saved.ultron) Object.assign(saved, { ultron: 2, engine: 'ultron', accent: 'ultron' });
-    if (saved.accent && !(saved.accent in ACCENTS)) delete saved.accent;
+    if (saved.accent && !(saved.accent in ACCENTS) && !/^#[0-9a-f]{6}$/i.test(saved.accent)) delete saved.accent;
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
     return { ...DEFAULTS, ...saved };
   } catch {
@@ -330,6 +345,25 @@ export function UltronPage() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const [showSettings, setShowSettings] = useState(false);
+  const [showRoster, setShowRoster] = useState(false);
+  const [showcase, setShowcase] = useState(() => new URLSearchParams(window.location.search).get('orbdemo') === 'personas');
+  const showcaseRef = useRef(showcase);
+  showcaseRef.current = showcase;
+  const [copied, setCopied] = useState(false);
+  const [importJson, setImportJson] = useState('');
+  const [importError, setImportError] = useState('');
+  const [showImport, setShowImport] = useState(false);
+  const [showCouncilSetup, setShowCouncilSetup] = useState(false);
+  const [councilPicks, setCouncilPicks] = useState<string[]>(['vision', 'ultron', 'friday']);
+  const [councilTopicDraft, setCouncilTopicDraft] = useState('');
+  type CouncilView = {
+    ids: string[];
+    topic: string;
+    texts: Record<string, string>;
+    speakingId: string | null;
+    streamingId: string | null;
+  };
+  const [councilView, setCouncilView] = useState<CouncilView | null>(null);
   // First run: the setup tour (step VOICE records the owner's voice). null = closed.
   const [tour, setTour] = useState<number | null>(() => (localStorage.getItem('ultron.toured') ? null : 0));
   const tourRef = useRef(tour);
@@ -377,8 +411,8 @@ export function UltronPage() {
   const levelRef = useRef(0);
   // What the orb reacts to beyond the phase: effort and tools from the brain's
   // status frames, and one-off beats (performance.now() times).
-  const orbRef = useRef({ effort: 'easy' as Effort, tools: 0, wakeAt: -Infinity, doneAt: -Infinity, errorAt: -Infinity });
-  const orbBeat = useCallback((beat: 'wakeAt' | 'doneAt' | 'errorAt') => {
+  const orbRef = useRef({ effort: 'easy' as Effort, tools: 0, wakeAt: -Infinity, doneAt: -Infinity, errorAt: -Infinity, switchAt: -Infinity });
+  const orbBeat = useCallback((beat: 'wakeAt' | 'doneAt' | 'errorAt' | 'switchAt') => {
     orbRef.current[beat] = performance.now();
   }, []);
 
@@ -409,6 +443,8 @@ export function UltronPage() {
   const [personas, setPersonas] = useState<PersonaMeta[]>([DEFAULT_PERSONA]);
   const [personaId, setPersonaId] = useState<string>('ultron');
   const [summonAny, setSummonAny] = useState<boolean>(true);
+  const [autoHandoff, setAutoHandoff] = useState<boolean>(false);
+  const [autoContext, setAutoContext] = useState<boolean>(false);
   const personasRef = useRef<PersonaMeta[]>([DEFAULT_PERSONA]);
   personasRef.current = personas;
   const persona = personas.find((p) => p.id === personaId) ?? personas[0] ?? DEFAULT_PERSONA;
@@ -438,16 +474,16 @@ export function UltronPage() {
   }, [persona.name]);
 
   const applyPersonaLocally = useCallback(
-    (target: PersonaMeta, applyThemeAndVoice: boolean) => {
+    (target: PersonaMeta, applyThemeAndVoice: boolean, keepHistory = false) => {
       setPersonaId((prev) => {
-        if (prev !== target.id) {
+        if (prev !== target.id && !keepHistory) {
           historyRef.current = [];
         }
         return target.id;
       });
       personaRef.current = target;
       if (applyThemeAndVoice) {
-        const mappedAccent = PERSONA_ACCENT[target.id] ?? 'ultron';
+        const mappedAccent = PERSONA_ACCENT[target.id] ?? target.accent ?? 'ultron';
         update({
           accent: mappedAccent,
           kokoroVoice: target.kokoro_voice,
@@ -459,15 +495,22 @@ export function UltronPage() {
   );
 
   const switchPersona = useCallback(
-    (idOrName: string, opts: { pushServer?: boolean; applyDefaults?: boolean; systemNote?: boolean } = {}) => {
-      const { pushServer = true, applyDefaults = true, systemNote = true } = opts;
+    (
+      idOrName: string,
+      opts: { pushServer?: boolean; applyDefaults?: boolean; systemNote?: boolean; keepHistory?: boolean; chime?: boolean } = {},
+    ) => {
+      const { pushServer = true, applyDefaults = true, systemNote = true, keepHistory = false, chime = true } = opts;
       const list = personasRef.current;
       const target = list.find((p) => p.id === idOrName) ?? list[0] ?? DEFAULT_PERSONA;
       const changed = target.id !== personaRef.current.id;
-      applyPersonaLocally(target, applyDefaults && changed);
-      lastServerPersonaRef.current = target.id;
-      if (changed && systemNote) {
-        setLog((l) => [...l, { role: 'system', text: `Switched to ${target.name}.` }]);
+      applyPersonaLocally(target, applyDefaults && changed, keepHistory);
+      if (!keepHistory) lastServerPersonaRef.current = target.id;
+      if (changed) {
+        orbBeat('switchAt');
+        if (chime) playPersonaChime(target.chime, ctxRef.current);
+        if (systemNote) {
+          setLog((l) => [...l, { role: 'system', text: `Switched to ${target.name}.` }]);
+        }
       }
       if (pushServer) {
         fetch('/v1/ultron/persona', {
@@ -478,7 +521,7 @@ export function UltronPage() {
       }
       return target;
     },
-    [applyPersonaLocally],
+    [applyPersonaLocally, orbBeat],
   );
 
   const toggleSummonAny = useCallback((next: boolean) => {
@@ -487,6 +530,24 @@ export function UltronPage() {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ summon_any: next }),
+    }).catch(() => undefined);
+  }, []);
+
+  const toggleAutoHandoff = useCallback((next: boolean) => {
+    setAutoHandoff(next);
+    fetch('/v1/ultron/persona', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ auto_handoff: next }),
+    }).catch(() => undefined);
+  }, []);
+
+  const toggleAutoContext = useCallback((next: boolean) => {
+    setAutoContext(next);
+    fetch('/v1/ultron/persona', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ auto_context: next }),
     }).catch(() => undefined);
   }, []);
 
@@ -504,6 +565,8 @@ export function UltronPage() {
         setPersonas(d.personas);
         personasRef.current = d.personas;
         if (typeof d.summon_any === 'boolean') setSummonAny(d.summon_any);
+        if (typeof d.auto_handoff === 'boolean') setAutoHandoff(d.auto_handoff);
+        if (typeof d.auto_context === 'boolean') setAutoContext(d.auto_context);
         const activeId = d.active || 'ultron';
         const target = d.personas.find((p: PersonaMeta) => p.id === activeId) ?? d.personas[0];
         lastServerPersonaRef.current = target.id;
@@ -541,7 +604,10 @@ export function UltronPage() {
   const pushSentinelPalette = useCallback(() => {
     const p = personaRef.current;
     humanoidRef.current?.contentWindow?.postMessage(
-      { palette: { ...p.sentinel_palette, name: p.name } },
+      {
+        palette: { ...p.sentinel_palette, name: p.name },
+        motion: p.sentinel_motion ?? undefined,
+      },
       '*',
     );
   }, []);
@@ -805,7 +871,7 @@ export function UltronPage() {
   }, []);
 
   const playBrowser = useCallback(
-    (text: string, runId: number) =>
+    (text: string, runId: number, hintsOverride?: string[]) =>
       new Promise<void>((resolve) => {
         if (runId !== runIdRef.current) return resolve();
         const u = new SpeechSynthesisUtterance(text);
@@ -814,7 +880,7 @@ export function UltronPage() {
         const hindi = /[\u0900-\u097f]/.test(text);
         const v = hindi
           ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN')
-          : pickBrowserVoice(s.browserVoice, personaRef.current.browser_voice_hints);
+          : pickBrowserVoice(s.browserVoice, hintsOverride ?? personaRef.current.browser_voice_hints);
         if (v) u.voice = v;
         if (hindi) u.lang = 'hi-IN';
         u.rate = s.rate;
@@ -822,6 +888,37 @@ export function UltronPage() {
         speechSynthesis.speak(u);
       }),
     [],
+  );
+
+  const previewPersona = useCallback(
+    async (target: Pick<PersonaMeta, 'id' | 'name' | 'greeting' | 'chime' | 'kokoro_voice' | 'browser_voice_hints'>) => {
+      const runId = ++runIdRef.current;
+      abortRef.current?.abort();
+      speechSynthesis.cancel();
+      try {
+        sourceRef.current?.stop();
+      } catch {
+        /* ignore */
+      }
+      playPersonaChime(target.chime, ctxRef.current);
+      const s = settingsRef.current;
+      const line = target.greeting || `${target.name} online.`;
+      go('speaking');
+      try {
+        const blob =
+          s.engine === 'kokoro'
+            ? await synthesizeSpeech(line, { voiceId: target.kokoro_voice || s.kokoroVoice, speed: s.rate }).catch(() => null)
+            : s.engine === 'ultron'
+              ? await ultronSpeech(line, target.id).catch(() => null)
+              : null;
+        if (runId !== runIdRef.current) return;
+        if (s.engine !== 'browser' && blob) await playKokoro(blob, runId);
+        else await playBrowser(line, runId, target.browser_voice_hints);
+      } finally {
+        if (runId === runIdRef.current) resume();
+      }
+    },
+    [go, playBrowser, playKokoro, resume],
   );
 
   const interrupt = useCallback(() => {
@@ -865,27 +962,32 @@ export function UltronPage() {
       ];
       const messages = [{ role: 'system', content: systemPrompt(s, p) }, ...personaTurn, ...historyRef.current.slice(-HISTORY_LIMIT)];
 
+      let activeSpeaker = p;
+      let isCouncilTurn = false;
+      setCouncilView(null);
       // Sentences are voiced as soon as they complete, in order, so speech
       // starts long before the whole reply has been generated.
       let playing: Promise<void> = Promise.resolve();
-      const speak = (sentence: string) => {
-        const curPersona = personaRef.current;
+      const speak = (sentence: string, speaker: PersonaMeta = activeSpeaker, markCouncilSpeaker = false) => {
         const curSettings = settingsRef.current;
-        const clean = cleanForSpeech(sentence, curSettings.creator, curPersona);
+        const clean = cleanForSpeech(sentence, curSettings.creator, speaker);
         if (!/[a-z0-9]/i.test(clean)) return;
         const audio =
           curSettings.engine === 'kokoro'
-            ? synthesizeSpeech(clean, { voiceId: curSettings.kokoroVoice, speed: curSettings.rate, signal: abort.signal }).catch(() => null)
+            ? synthesizeSpeech(clean, { voiceId: speaker.kokoro_voice || curSettings.kokoroVoice, speed: curSettings.rate, signal: abort.signal }).catch(() => null)
             : curSettings.engine === 'ultron'
-              ? ultronSpeech(clean, curPersona.id, abort.signal).catch(() => null)
+              ? ultronSpeech(clean, speaker.id, abort.signal).catch(() => null)
               : null;
         playing = playing.then(async () => {
           if (runId !== runIdRef.current) return;
+          if (markCouncilSpeaker) {
+            setCouncilView((cv) => (cv ? { ...cv, speakingId: speaker.id } : cv));
+          }
           const blob = await audio;
           if (runId !== runIdRef.current) return;
           if (phaseRef.current !== 'speaking') go('speaking');
           if (curSettings.engine !== 'browser' && blob) await playKokoro(blob, runId);
-          else await playBrowser(clean, runId);
+          else await playBrowser(clean, runId, speaker.browser_voice_hints);
         });
       };
 
@@ -902,29 +1004,39 @@ export function UltronPage() {
             ];
 
       let full = '';
+      let speakerFull = '';
       let pending = '';
+      let needNewBubble = false;
       say({ role: 'ultron', text: '', personaName: p.name });
       // Show and voice text as it arrives, one finished sentence at a time.
       const feed = (delta: string) => {
+        // Ignore pure newline separator between sequential council speakers
+        if (isCouncilTurn && !speakerFull && !delta.trim()) return;
         full += delta;
+        speakerFull += delta;
         pending += delta;
-        const curPersona = personaRef.current;
-        const shown = cleanForSpeech(full, settingsRef.current.creator, curPersona);
+        const shown = cleanForSpeech(speakerFull, settingsRef.current.creator, activeSpeaker);
         spokenRef.current = shown;
-        setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: shown, personaName: curPersona.name }]);
+        const speakerIdSnapshot = activeSpeaker.id;
+        setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: shown, personaName: activeSpeaker.name }]);
+        if (isCouncilTurn) {
+          setCouncilView((cv) =>
+            cv ? { ...cv, streamingId: speakerIdSnapshot, texts: { ...cv.texts, [speakerIdSnapshot]: shown } } : cv,
+          );
+        }
         let m: RegExpMatchArray | null;
         while ((m = pending.match(/^([\s\S]*?[.!?…।])(\s+)/))) {
-          speak(m[1]);
+          speak(m[1], activeSpeaker, isCouncilTurn);
           pending = pending.slice(m[0].length);
         }
       };
       // Always route through /v1/ultron/reply/stream first (even in local-only mode)
-      // so instant commands, switch_persona, reminders, and PC tools stay active.
+      // so instant commands, switch_persona, Council, reminders, and PC tools stay active.
       try {
         const r = await fetch('/v1/ultron/reply/stream', {
           method: 'POST',
           headers: authHeaders({ 'Content-Type': 'application/json' }),
-          // events: status frames (effort, tool use, persona switch) mixed into the text
+          // events: status frames (effort, tool use, persona switch, council, protocol) mixed into the text
           body: JSON.stringify({
             conversation_id: 'voice',
             messages,
@@ -942,18 +1054,72 @@ export function UltronPage() {
           const o = orbRef.current;
           if (ev.type === 'effort') o.effort = ev.level;
           else if (ev.type === 'tool') o.tools = Math.max(0, o.tools + (ev.phase === 'start' ? 1 : -1));
-          else if (ev.type === 'persona') {
-            const switched = switchPersona(ev.id, { pushServer: false, applyDefaults: true, systemNote: false });
-            localStorage.setItem('ultron.persona_synced', switched.id);
+          else if (ev.type === 'council') {
+            isCouncilTurn = true;
+            setCouncilView({
+              ids: ev.ids,
+              topic: ev.topic || text,
+              texts: {},
+              speakingId: ev.ids[0] ?? null,
+              streamingId: ev.ids[0] ?? null,
+            });
+          } else if (ev.type === 'speaker_end') {
+            if (pending.trim()) {
+              speak(pending, activeSpeaker, isCouncilTurn);
+              pending = '';
+            }
+            speakerFull = '';
+            needNewBubble = true;
+          } else if (ev.type === 'protocol') {
+            orbBeat('switchAt');
+            if (ev.name === 'house_party') setShowRoster(true);
+            else if (ev.name === 'night') setLookState('orb');
+            else if (ev.name === 'red_alert') setLookState('humanoid');
+          } else if (ev.type === 'persona') {
+            if (pending.trim()) {
+              speak(pending, activeSpeaker, isCouncilTurn);
+              pending = '';
+            }
+            const keepHist = ev.persist === false || !!ev.council;
+            const switched = switchPersona(ev.id, {
+              pushServer: false,
+              applyDefaults: true,
+              systemNote: false,
+              keepHistory: keepHist,
+              chime: !ev.council || ev.persist !== false,
+            });
+            if (!keepHist) localStorage.setItem('ultron.persona_synced', switched.id);
+            if (ev.council || ev.persist !== false) {
+              if (needNewBubble || speakerFull.trim()) {
+                say({ role: 'ultron', text: '', personaName: switched.name });
+              } else {
+                setLog((l) => [...l.slice(0, -1), { ...l[l.length - 1], personaName: switched.name }]);
+              }
+              needNewBubble = false;
+              speakerFull = '';
+              activeSpeaker = switched;
+              if (ev.council) {
+                setCouncilView((cv) => (cv ? { ...cv, streamingId: switched.id } : cv));
+              }
+            }
           } else if (ev.type === 'error') orbBeat('errorAt');
         };
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          const { text: chunk, events, rest } = splitStatusFrames(partial + dec.decode(value, { stream: true }));
+          const { segments, rest } = splitStatusSegments(partial + dec.decode(value, { stream: true }));
           partial = rest;
-          events.forEach(onEvent);
-          if (chunk) feed(chunk);
+          for (const seg of segments) {
+            if (seg.kind === 'event') onEvent(seg.event);
+            else if (seg.text) feed(seg.text);
+          }
+        }
+        if (partial) {
+          const { segments } = splitStatusSegments(partial);
+          for (const seg of segments) {
+            if (seg.kind === 'event') onEvent(seg.event);
+            else if (seg.text) feed(seg.text);
+          }
         }
       } catch {
         if (runId !== runIdRef.current) return;
@@ -976,8 +1142,11 @@ export function UltronPage() {
         orbBeat('errorAt');
         setLog((l) => [...l.slice(0, -1), { role: 'system', text: 'No model answered. Check OmniRoute and Ollama.' }]);
       }
-      speak(pending);
+      if (pending.trim()) speak(pending, activeSpeaker, isCouncilTurn);
       await playing;
+      if (isCouncilTurn && runId === runIdRef.current) {
+        setCouncilView((cv) => (cv ? { ...cv, speakingId: null, streamingId: null } : cv));
+      }
 
       if (runId !== runIdRef.current) return;
       if (full) orbBeat('doneAt');
@@ -1031,6 +1200,8 @@ export function UltronPage() {
           if (!personasLoadedRef.current) loadPersonas();
           if (d?.look === 'humanoid' || d?.look === 'orb') setLookState(d.look);
           if (typeof d?.summon_any === 'boolean') setSummonAny(d.summon_any);
+          if (typeof d?.auto_handoff === 'boolean') setAutoHandoff(d.auto_handoff);
+          if (typeof d?.auto_context === 'boolean') setAutoContext(d.auto_context);
           // Only apply persona defaults when server persona actually transitions (never overwrite manual overrides every 4s)
           if (d?.persona && lastServerPersonaRef.current !== null && d.persona !== lastServerPersonaRef.current) {
             const switched = switchPersona(d.persona, { pushServer: false, applyDefaults: true, systemNote: true });
@@ -1214,7 +1385,9 @@ export function UltronPage() {
         e.preventDefault();
         onCore();
       } else if (e.key === 'Escape') {
-        if (showSettings) setShowSettings(false);
+        if (showCouncilSetup) setShowCouncilSetup(false);
+        else if (showRoster) setShowRoster(false);
+        else if (showSettings) setShowSettings(false);
         else if (actions) setActions(null);
         else {
           shutdown();
@@ -1224,7 +1397,7 @@ export function UltronPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, navigate, onCore, showSettings, shutdown]);
+  }, [actions, navigate, onCore, showCouncilSetup, showRoster, showSettings, shutdown]);
 
   useEffect(() => () => shutdown(), [shutdown]);
   // The setup's sentences start with "Ultron": don't answer them.
@@ -1259,9 +1432,11 @@ export function UltronPage() {
     const buf = new Float32Array(1024);
     const mesh = orb ? null : makeMesh();
     const orbParams = new OrbParams();
-    const orbDemo = new URLSearchParams(window.location.search).has('orbdemo'); // tour of every state
+    const demoParam = new URLSearchParams(window.location.search).get('orbdemo');
+    const orbDemo = demoParam !== null && demoParam !== 'personas'; // tour of every state
     let orbState: OrbState = 'idle';
     let orbSince = 0;
+    let lastDemoIdx = -1;
     let lastT = 0;
     let lastPhase = '';
     let raf = 0;
@@ -1317,8 +1492,20 @@ export function UltronPage() {
 
       if (orb && !orb.contextLost && lookRef.current !== 'humanoid') {
         const o = orbRef.current;
+        const pList = personasRef.current;
+        const pDemo = showcaseRef.current && pList.length > 0 ? personaDemoStep(t / 1000, pList.length, 3) : null;
+        if (pDemo && pDemo.index !== lastDemoIdx) {
+          lastDemoIdx = pDemo.index;
+          const nextDemo = pList[pDemo.index];
+          if (nextDemo && nextDemo.id !== personaRef.current.id) {
+            applyPersonaLocally(nextDemo, true, true);
+            orbBeat('switchAt');
+          }
+        }
         const tour = orbDemo ? demoFrame(t / 1000) : null;
-        const state = tour?.state ?? resolveOrbState({ phase: p, effort: o.effort, tools: o.tools, wakeAt: o.wakeAt, doneAt: o.doneAt, errorAt: o.errorAt, now: t });
+        const state = pDemo
+          ? (pDemo.local < 0.7 ? 'wake' : pDemo.local < 2.2 ? 'speak' : 'idle')
+          : (tour?.state ?? resolveOrbState({ phase: p, effort: o.effort, tools: o.tools, wakeAt: o.wakeAt, doneAt: o.doneAt, errorAt: o.errorAt, now: t }));
         if (state !== orbState) {
           orbState = state;
           orbSince = t;
@@ -1330,11 +1517,12 @@ export function UltronPage() {
           dt,
           params: orbParams.step(state, dt),
           stateAge: (t - orbSince) / 1000,
-          amp: tour ? tour.amp : p === 'speaking' ? lvl : 0,
+          amp: pDemo ? (state === 'speak' ? 0.5 + 0.3 * Math.sin(t / 95) : 0) : tour ? tour.amp : p === 'speaking' ? lvl : 0,
           listen: tour ? tour.listen : p === 'listening' ? lvl : 0,
-          sinceWake: tour ? tour.sinceWake : (t - o.wakeAt) / 1000,
+          sinceWake: pDemo ? (state === 'wake' ? pDemo.local : Infinity) : tour ? tour.sinceWake : (t - o.wakeAt) / 1000,
           sinceDone: tour ? tour.sinceDone : (t - o.doneAt) / 1000,
-          accent: ACCENTS[settingsRef.current.accent].c,
+          sinceSwitch: (t - o.switchAt) / 1000,
+          accent: resolveAccentHex(settingsRef.current.accent, personaRef.current),
         });
         return;
       }
@@ -1342,7 +1530,7 @@ export function UltronPage() {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, size, size);
       const c = size / 2;
-      const col = ACCENTS[settingsRef.current.accent].c;
+      const col = resolveAccentHex(settingsRef.current.accent, personaRef.current);
 
       // Ultron's mind: synapses fire on each change of state, with the voice, and nonstop while thinking
       if (p !== lastPhase) {
@@ -1358,10 +1546,94 @@ export function UltronPage() {
       cancelAnimationFrame(raf);
       orb?.dispose();
     };
-  }, [finishUtterance, startRecorder, stopRecorder, settings.orb]);
+  }, [applyPersonaLocally, finishUtterance, orbBeat, startRecorder, stopRecorder, settings.orb]);
+
+  const copyExchange = useCallback(() => {
+    const lines = log
+      .filter((l) => l.role !== 'system' && l.text.trim())
+      .map((l) => `**${l.role === 'user' ? 'You' : l.personaName || persona.name}:** ${l.text.trim()}`);
+    if (!lines.length) return;
+    navigator.clipboard?.writeText(lines.join('\n\n')).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    }).catch(() => undefined);
+  }, [log, persona.name]);
+
+  const exportPersonaJson = useCallback(async (pid: string) => {
+    try {
+      const r = await fetch(`/v1/ultron/personas/${encodeURIComponent(pid)}/export`, { headers: authHeaders() });
+      if (!r.ok) return;
+      const data = await r.json();
+      const text = JSON.stringify(data, null, 2);
+      const blob = new Blob([text], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${pid}-persona.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const importCustomPersona = useCallback(async () => {
+    setImportError('');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(importJson);
+    } catch {
+      setImportError('Invalid JSON syntax.');
+      return;
+    }
+    try {
+      const r = await fetch('/v1/ultron/personas/import', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(parsed),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        setImportError(d?.detail || `Import failed (${r.status})`);
+        return;
+      }
+      if (Array.isArray(d.personas)) {
+        setPersonas(d.personas);
+        personasRef.current = d.personas;
+      }
+      if (d.persona?.id) {
+        const target = switchPersona(d.persona.id, { pushServer: true, applyDefaults: true, systemNote: true });
+        localStorage.setItem('ultron.persona_synced', target.id);
+      }
+      setImportJson('');
+      setShowImport(false);
+    } catch (e) {
+      setImportError((e as Error).message || 'Import failed');
+    }
+  }, [importJson, switchPersona]);
+
+  const deleteCustomPersonaById = useCallback(async (pid: string) => {
+    try {
+      const r = await fetch(`/v1/ultron/personas/${encodeURIComponent(pid)}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      });
+      if (!r.ok) return;
+      const d = await r.json();
+      if (Array.isArray(d.personas)) {
+        setPersonas(d.personas);
+        personasRef.current = d.personas;
+      }
+      if (d.active) {
+        switchPersona(d.active, { pushServer: false, applyDefaults: true, systemNote: true });
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [switchPersona]);
 
   // ------------------------------------------------------------------- view
-  const accent = (ACCENTS[settings.accent] ?? ACCENTS.ultron).c;
+  const accent = resolveAccentHex(settings.accent, persona);
   const listening = !!streamRef.current && phase !== 'idle';
   const statusText = {
     idle: 'Standby',
@@ -1376,7 +1648,7 @@ export function UltronPage() {
   }[phase];
 
   return (
-    <div className={`jv jv-${phase} jv-look-${look}`} style={{ '--acc': accent } as React.CSSProperties}>
+    <div className={`jv jv-${phase} jv-look-${look} ${councilView ? 'jv-council-active' : ''}`} style={{ '--acc': accent } as React.CSSProperties}>
       {look === 'humanoid' && (
         <div className="jv-humanoid" aria-hidden>
           <iframe
@@ -1408,21 +1680,37 @@ export function UltronPage() {
           </a>
         </div>
         <div className="jv-top-right">
-          <select
-            className="jv-persona-pill"
-            aria-label="Active character persona"
-            value={persona.id}
-            onChange={(e) => {
-              const target = switchPersona(e.target.value, { pushServer: true, applyDefaults: true, systemNote: true });
-              localStorage.setItem('ultron.persona_synced', target.id);
-            }}
+          <button
+            type="button"
+            className="jv-persona-pill jv-persona-btn"
+            aria-label="Open Mindspace character roster"
+            onClick={() => setShowRoster(true)}
+            title="Mindspace Roster — switch, preview, or import personas"
           >
-            {personas.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+            <span className="jv-persona-dot" />
+            <span>{persona.name}</span>
+            {persona.role_badge && <small className="jv-badge">{persona.role_badge}</small>}
+            <span aria-hidden>▾</span>
+          </button>
+          <button
+            type="button"
+            className="jv-persona-pill jv-persona-btn"
+            aria-label="Open Council Setup"
+            onClick={() => setShowCouncilSetup(true)}
+            title="Start a multi-AI split-screen Council debate"
+          >
+            <Users size={15} />
+            <span>Council</span>
+          </button>
+          <button
+            type="button"
+            className={`jv-icon ${showcase ? 'jv-on' : ''}`}
+            onClick={() => setShowcase((v) => !v)}
+            aria-label="Showcase all personas"
+            title={showcase ? 'Stop persona showcase' : 'Cycle showcase of all personas'}
+          >
+            <Sparkles size={18} />
+          </button>
           <div className="jv-clock" aria-label="Current time">
             <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
             <small>{now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small>
@@ -1448,9 +1736,23 @@ export function UltronPage() {
 
       <main className="jv-stage">
         <aside className={`jv-panel jv-log ${folded.log ? 'jv-folded' : ''}`} aria-label="Transcript">
-          <button className="jv-fold" onClick={() => fold('log')} aria-expanded={!folded.log}>
-            <h2>Transcript</h2><span aria-hidden>{folded.log ? '▸' : '▾'}</span>
-          </button>
+          <div className="jv-log-head">
+            <button className="jv-fold" onClick={() => fold('log')} aria-expanded={!folded.log}>
+              <h2>Transcript</h2><span aria-hidden>{folded.log ? '▸' : '▾'}</span>
+            </button>
+            {!folded.log && log.some((l) => l.role !== 'system') && (
+              <button
+                type="button"
+                className="jv-copy-btn"
+                onClick={copyExchange}
+                aria-label="Copy conversation exchange"
+                title="Copy exchange as Markdown"
+              >
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+                <span>{copied ? 'Copied' : 'Copy'}</span>
+              </button>
+            )}
+          </div>
           <div ref={logRef} className="jv-log-body" aria-live="polite" hidden={folded.log}>
             {!log.some((l) => l.role !== 'system') && <p className="jv-hint">Press Space or tap the core, then speak. You can also type below.</p>}
             {log.map((l, i) => l.role !== 'system' && (
@@ -1462,7 +1764,20 @@ export function UltronPage() {
           </div>
         </aside>
 
-        <div className="jv-core-wrap">
+        {councilView && (
+          <CouncilStage
+            topic={councilView.topic}
+            members={councilView.ids.map((id) => personas.find((item) => item.id === id) ?? persona)}
+            texts={councilView.texts}
+            activeSpeakerId={councilView.speakingId}
+            streamingSpeakerId={councilView.streamingId}
+            phase={phase}
+            levelRef={levelRef}
+            onClose={() => setCouncilView(null)}
+          />
+        )}
+
+        <div className={`jv-core-wrap ${councilView ? 'jv-hidden' : ''}`}>
           <button className="jv-core" onClick={onCore} aria-label={phase === 'idle' ? 'Start listening' : phase === 'listening' ? 'Stop listening' : 'Interrupt'}>
             <svg viewBox="0 0 400 400" className="jv-rings" aria-hidden>
               <g className="r1"><circle cx="200" cy="200" r="192" strokeWidth="9" strokeDasharray="1.4 5.3" opacity=".55" /></g>
@@ -1570,7 +1885,224 @@ export function UltronPage() {
           onClose={closeTour}
           personaName={persona.name}
           wakeWord={persona.wake_words[0]}
+          activePersonaId={persona.id}
+          personas={personas as TourPersona[]}
+          onSelectPersona={(id) => {
+            const target = switchPersona(id, { pushServer: true, applyDefaults: true, systemNote: true });
+            localStorage.setItem('ultron.persona_synced', target.id);
+          }}
+          onPreviewPersona={(item) => {
+            const full = personas.find((p) => p.id === item.id) ?? persona;
+            void previewPersona(full);
+          }}
         />
+      )}
+
+      {showCouncilSetup && (
+        <div className="jv-scrim jv-tour-scrim" onClick={() => setShowCouncilSetup(false)}>
+          <section className="jv-panel jv-council-setup" role="dialog" aria-modal="true" aria-label="Council Setup" onClick={(e) => e.stopPropagation()}>
+            <div className="jv-drawer-head">
+              <div>
+                <h2>Council Setup</h2>
+                <p className="jv-hint">Pick 2 or 3 AI personas to debate side-by-side in Split Screen.</p>
+              </div>
+              <button className="jv-icon" onClick={() => setShowCouncilSetup(false)} aria-label="Close Council Setup">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="jv-council-picks">
+              {personas.map((item) => {
+                const picked = councilPicks.includes(item.id);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`jv-council-chip ${picked ? 'on' : ''}`}
+                    style={{ '--pcol': item.accent } as React.CSSProperties}
+                    onClick={() => {
+                      setCouncilPicks((prev) => {
+                        if (prev.includes(item.id)) return prev.length > 2 ? prev.filter((x) => x !== item.id) : prev;
+                        if (prev.length >= 3) return [...prev.slice(1), item.id];
+                        return [...prev, item.id];
+                      });
+                    }}
+                  >
+                    <span className="jv-roster-dot" />
+                    <span>{item.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <form
+              className="jv-council-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const names = councilPicks
+                  .map((id) => personas.find((x) => x.id === id)?.name)
+                  .filter(Boolean);
+                if (names.length < 2) return;
+                const topic = councilTopicDraft.trim() || 'the future of AI and engineering';
+                const joined = names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]}, ${names[1]} and ${names[2]}`;
+                setShowCouncilSetup(false);
+                setCouncilTopicDraft('');
+                interrupt();
+                void stopRecorder();
+                void respond(`Debate ${joined} on ${topic}`);
+              }}
+            >
+              <input
+                value={councilTopicDraft}
+                onChange={(e) => setCouncilTopicDraft(e.target.value)}
+                placeholder="Topic (e.g. Should we rewrite everything in Rust?)"
+                autoFocus
+              />
+              <button type="submit" className="jv-copy-btn jv-go" disabled={councilPicks.length < 2}>
+                <Users size={14} />
+                <span>Start Split-Screen Debate</span>
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {showRoster && (
+        <div className="jv-scrim jv-tour-scrim" onClick={() => setShowRoster(false)}>
+          <section className="jv-panel jv-roster-modal" role="dialog" aria-modal="true" aria-label="Mindspace Roster" onClick={(e) => e.stopPropagation()}>
+            <div className="jv-drawer-head">
+              <div>
+                <h2>Mindspace Roster</h2>
+                <p className="jv-hint">Click a character to switch, hear their voice, or try “Ask Ultron and Jarvis…” for a council debate.</p>
+              </div>
+              <div className="jv-roster-actions">
+                <button
+                  type="button"
+                  className="jv-copy-btn"
+                  onClick={() => {
+                    setShowcase((v) => !v);
+                    setShowRoster(false);
+                  }}
+                >
+                  <Sparkles size={14} />
+                  <span>{showcase ? 'Stop Showcase' : 'Showcase'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="jv-copy-btn"
+                  onClick={() => setShowImport((v) => !v)}
+                >
+                  <Upload size={14} />
+                  <span>Import JSON</span>
+                </button>
+                <button className="jv-icon" onClick={() => setShowRoster(false)} aria-label="Close Mindspace Roster">
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            {showImport && (
+              <div className="jv-import-box">
+                <textarea
+                  value={importJson}
+                  onChange={(e) => setImportJson(e.target.value)}
+                  placeholder='{"id":"tars","name":"TARS","accent":"#8fa8ff","role_badge":"Tactical","tagline":"Humor setting 75%","system_prompt":"You are TARS...","greeting":"TARS online."}'
+                  rows={4}
+                />
+                {importError && <p className="jv-err">{importError}</p>}
+                <div className="jv-import-row">
+                  <label className="jv-copy-btn" style={{ cursor: 'pointer' }}>
+                    <Upload size={14} />
+                    <span>Load .json file</span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      hidden
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        file.text().then(setImportJson).catch(() => undefined);
+                      }}
+                    />
+                  </label>
+                  <button type="button" className="jv-copy-btn jv-go" onClick={importCustomPersona}>
+                    <Check size={14} />
+                    <span>Save Persona</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="jv-roster-grid">
+              {personas.map((item) => {
+                const isOn = item.id === persona.id;
+                return (
+                  <article
+                    key={item.id}
+                    className={`jv-roster-card ${isOn ? 'on' : ''}`}
+                    style={{ '--pcol': item.accent } as React.CSSProperties}
+                  >
+                    <div className="jv-roster-top" onClick={() => {
+                      const target = switchPersona(item.id, { pushServer: true, applyDefaults: true, systemNote: true });
+                      localStorage.setItem('ultron.persona_synced', target.id);
+                    }}>
+                      <span className="jv-roster-orb" />
+                      <div className="jv-roster-meta">
+                        <div className="jv-roster-title">
+                          <strong>{item.name}</strong>
+                          {item.role_badge && <small className="jv-badge">{item.role_badge}</small>}
+                          {item.custom && <small className="jv-badge">Custom</small>}
+                        </div>
+                        <p>{item.tagline}</p>
+                      </div>
+                    </div>
+                    <div className="jv-roster-foot">
+                      <button
+                        type="button"
+                        className="jv-copy-btn"
+                        onClick={() => void previewPersona(item)}
+                        title={`Hear ${item.name}`}
+                      >
+                        <Volume2 size={14} />
+                        <span>Preview</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="jv-copy-btn"
+                        onClick={() => void exportPersonaJson(item.id)}
+                        title={`Export ${item.name} JSON`}
+                      >
+                        <Download size={14} />
+                        <span>Export</span>
+                      </button>
+                      {item.custom && (
+                        <button
+                          type="button"
+                          className="jv-copy-btn"
+                          onClick={() => void deleteCustomPersonaById(item.id)}
+                          title={`Delete ${item.name}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={`jv-copy-btn ${isOn ? 'jv-go' : ''}`}
+                        onClick={() => {
+                          const target = switchPersona(item.id, { pushServer: true, applyDefaults: true, systemNote: true });
+                          localStorage.setItem('ultron.persona_synced', target.id);
+                          setShowRoster(false);
+                        }}
+                      >
+                        {isOn ? 'Active' : 'Activate'}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        </div>
       )}
       {showSettings && (
         <div className="jv-scrim" onClick={() => setShowSettings(false)}>
@@ -1603,6 +2135,29 @@ export function UltronPage() {
               <input type="checkbox" checked={summonAny} onChange={(e) => toggleSummonAny(e.target.checked)} />
               Listen for any character name (auto-switch)
             </label>
+
+            <label className="jv-check">
+              <input type="checkbox" checked={autoHandoff} onChange={(e) => toggleAutoHandoff(e.target.checked)} />
+              Auto-handoff specialty tasks between AIs
+            </label>
+
+            <label className="jv-check">
+              <input type="checkbox" checked={autoContext} onChange={(e) => toggleAutoContext(e.target.checked)} />
+              Context-aware switching (code / security / night)
+            </label>
+
+            <button
+              type="button"
+              className="jv-reset"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+              onClick={() => {
+                setShowSettings(false);
+                setShowRoster(true);
+              }}
+            >
+              <Users size={15} />
+              <span>Open Mindspace Roster & Custom JSON</span>
+            </button>
 
             <fieldset>
               <legend>Theme</legend>
@@ -1925,6 +2480,66 @@ const CSS = `
 .jv-voice-rec{width:100%;color:var(--acc);animation:jv-blink 1s infinite}
 .jv-voice-actions{display:flex;gap:10px}
 .jv-voice-status{min-height:1.5em;color:var(--text)!important}
+.jv-persona-btn{display:inline-flex;align-items:center;gap:8px;cursor:pointer;padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text);font:600 13px/1 inherit}
+.jv-persona-btn:hover,.jv-icon.jv-on{border-color:var(--acc);color:var(--acc)}
+.jv-persona-dot{width:8px;height:8px;border-radius:50%;background:var(--acc);box-shadow:0 0 8px var(--acc)}
+.jv-badge{display:inline-block;padding:2px 6px;border-radius:999px;border:1px solid color-mix(in srgb,var(--acc) 45%,transparent);font:600 10px/1.1 "Cascadia Mono",Consolas,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--acc)}
+.jv-log-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.jv-copy-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--muted);font:600 11px/1.2 "Cascadia Mono",Consolas,monospace;cursor:pointer;white-space:nowrap}
+.jv-copy-btn:hover{border-color:var(--acc);color:var(--text)}
+.jv-roster-modal{width:min(820px,calc(100% - 32px));max-height:calc(100% - 48px);overflow-y:auto;padding:22px 24px;display:flex;flex-direction:column;gap:16px}
+.jv-roster-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.jv-roster-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.jv-roster-card{display:flex;flex-direction:column;justify-content:space-between;gap:12px;padding:14px;border:1px solid var(--line);border-radius:12px;background:rgba(4,12,18,.78);transition:border-color .2s,box-shadow .2s}
+.jv-roster-card.on,.jv-roster-card:hover{border-color:var(--pcol,var(--acc));box-shadow:0 0 18px color-mix(in srgb,var(--pcol,var(--acc)) 22%,transparent)}
+.jv-roster-top{display:flex;gap:12px;align-items:flex-start;cursor:pointer}
+.jv-roster-orb{flex:none;width:16px;height:16px;margin-top:3px;border-radius:50%;background:var(--pcol,var(--acc));box-shadow:0 0 12px var(--pcol,var(--acc))}
+.jv-roster-meta{min-width:0;display:flex;flex-direction:column;gap:5px}
+.jv-roster-title{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.jv-roster-meta p{margin:0;color:var(--muted);font-size:13px;line-height:1.4}
+.jv-roster-foot{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.jv-import-box{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:rgba(4,10,16,.7)}
+.jv-import-box textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:#07131a;color:var(--text);font:12px/1.4 "Cascadia Mono",Consolas,monospace;resize:vertical}
+.jv-import-row{display:flex;justify-content:flex-end;gap:8px}
+.jv-err{margin:0;color:#ff6b6b;font-size:13px}
+.jv-tour-roster{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin-top:4px}
+.jv-roster-mini{display:flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:rgba(6,16,24,.7)}
+.jv-roster-mini.on{border-color:var(--pcol,var(--acc));box-shadow:0 0 12px color-mix(in srgb,var(--pcol,var(--acc)) 25%,transparent)}
+.jv-roster-pick{flex:1;min-width:0;display:flex;align-items:center;gap:8px;border:0;padding:0;background:none;color:var(--text);text-align:left;cursor:pointer}
+.jv-roster-pick strong{display:inline;margin-right:6px;font-size:13px}
+.jv-roster-pick span{display:block;font-size:11px;color:var(--muted);line-height:1.3}
+.jv-roster-dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--pcol,var(--acc));box-shadow:0 0 8px var(--pcol,var(--acc))}
+.jv-roster-prev{flex:none;width:30px;height:30px}
+.jv-hidden{display:none!important}
+.jv-council-active .jv-humanoid{opacity:.25;transition:opacity .4s}
+.jv-council-stage{display:flex;flex-direction:column;gap:12px;width:100%;max-height:calc(100vh - 190px);overflow-y:auto;padding:4px 0}
+.jv-council-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);backdrop-filter:blur(6px)}
+.jv-council-bar>div{display:flex;align-items:center;gap:10px;min-width:0}
+.jv-council-topic{font-size:13px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jv-council-grid{display:grid;grid-template-columns:repeat(var(--cols,2),minmax(0,1fr));gap:12px;flex:1}
+.jv-council-pane{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid color-mix(in srgb,var(--pcol,var(--acc)) 35%,transparent);border-radius:14px;background:rgba(4,12,18,.74);backdrop-filter:blur(6px);transition:transform .25s,border-color .25s,box-shadow .25s,opacity .25s;opacity:.78}
+.jv-council-pane.thinking{opacity:.92;border-color:color-mix(in srgb,var(--pcol,var(--acc)) 65%,transparent)}
+.jv-council-pane.speaking{opacity:1;transform:translateY(-2px);border-color:var(--pcol,var(--acc));box-shadow:0 0 26px color-mix(in srgb,var(--pcol,var(--acc)) 32%,transparent)}
+.jv-council-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.jv-council-name{font:600 13px/1.2 "Cascadia Mono",Consolas,monospace;letter-spacing:.22em;color:var(--pcol,var(--acc))}
+.jv-council-role{display:block;margin-top:3px;font-size:11px;color:var(--muted)}
+.jv-council-state{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:999px;border:1px solid var(--line);font:600 10px/1.2 "Cascadia Mono",Consolas,monospace;text-transform:uppercase;color:var(--muted)}
+.jv-council-state i{width:6px;height:6px;border-radius:50%;background:currentColor}
+.jv-council-state.on{color:var(--pcol,var(--acc));border-color:var(--pcol,var(--acc))}
+.jv-council-state.on i{animation:jv-blink .9s infinite}
+.jv-council-orb-wrap{position:relative;width:min(170px,100%);aspect-ratio:1;margin:0 auto}
+.jv-council-rings{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--pcol,var(--acc));animation:jv-rot 42s linear infinite}
+.jv-council-pane.speaking .jv-council-rings{animation-duration:10s;filter:drop-shadow(0 0 8px var(--pcol,var(--acc)))}
+.jv-council-canvas{position:absolute;inset:0;width:100%;height:100%}
+.jv-council-speech{flex:1;min-height:76px;max-height:200px;overflow-y:auto;padding-top:6px;border-top:1px solid color-mix(in srgb,var(--pcol,var(--acc)) 20%,transparent);font-size:14px;line-height:1.5;color:var(--text)}
+.jv-council-speech p{margin:0}
+.jv-council-setup{width:min(540px,calc(100% - 32px));padding:22px 24px;display:flex;flex-direction:column;gap:14px}
+.jv-council-picks{display:flex;flex-wrap:wrap;gap:8px}
+.jv-council-chip{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--line);border-radius:999px;background:rgba(4,12,18,.8);color:var(--muted);cursor:pointer;font-size:13px}
+.jv-council-chip.on{border-color:var(--pcol,var(--acc));color:var(--text);box-shadow:0 0 12px color-mix(in srgb,var(--pcol,var(--acc)) 28%,transparent)}
+.jv-council-form{display:flex;flex-direction:column;gap:10px}
+.jv-council-form input{height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:#07131a;color:var(--text);font-size:14px}
+@media (max-width:900px){.jv-council-grid{grid-template-columns:1fr}}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @keyframes jv-rot{to{transform:rotate(360deg)}}
 @keyframes jv-blink{50%{opacity:.35}}

@@ -666,9 +666,19 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return f"I've opened '{title}' for {_nice(start)} in Google Calendar. Ask the user to click Save there."
 
     if name == "morning_brief":
+        from ultron.personas import get_active_persona
         from ultron.server import ultron_brain
 
-        brief: dict[str, Any] = {"date": f"{datetime.now():%A %d %B}"}
+        active_p = get_active_persona()
+        brief: dict[str, Any] = {
+            "date": f"{datetime.now():%A %d %B}",
+            "persona": {
+                "name": active_p.name,
+                "address_as": active_p.call_me_default,
+                "delivery_style": active_p.brief_style
+                or f"Deliver in {active_p.name}'s distinct spoken style.",
+            },
+        }
         city = str(args.get("city") or os.environ.get("ULTRON_HOME_CITY", "")).strip()
         parts = {
             "weather": (lambda: ultron_brain.get_weather(city)) if city else None,
