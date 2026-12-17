@@ -27,8 +27,11 @@ class UltronAgent(BaseAgent):
         # ponytail: one draft slot for the channel; Telegram is locked to one chat.
         text, _ = reply("telegram", messages)
         from ultron.engine.openai_compat_engines import OmniRouteEngine
+        from ultron.personas import get_active_persona
 
-        text = OmniRouteEngine._persona(text)  # name swapped in by the channel
+        text = OmniRouteEngine._persona(
+            text, persona=get_active_persona()
+        )  # name swapped in by the channel
         self._emit_turn_end(content_length=len(text))
         return AgentResult(content=text, turns=1)
 

@@ -59,12 +59,18 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPrefer
 renderer.setClearColor(0x000000, 1);
 renderer.setPixelRatio(1);   // full window: 1x is plenty under bloom
 const scene = new THREE.Scene();
+const bgCanvas = document.createElement('canvas');
+bgCanvas.width = 512; bgCanvas.height = 512;
+const bgCtx = bgCanvas.getContext('2d');
+function paintBackground(bg0 = '#4a0a16', bg1 = '#2a050e', bg2 = '#0d0104') {
+  const r = bgCtx.createRadialGradient(256, 200, 20, 256, 256, 400);
+  r.addColorStop(0, bg0); r.addColorStop(0.5, bg1); r.addColorStop(1, bg2);
+  bgCtx.fillStyle = r; bgCtx.fillRect(0, 0, 512, 512);
+  if (scene.background) scene.background.needsUpdate = true;
+}
+paintBackground();
 scene.background = (() => {
-  const c = document.createElement('canvas'); c.width = 512; c.height = 512;
-  const g = c.getContext('2d'), r = g.createRadialGradient(256, 200, 20, 256, 256, 400);
-  r.addColorStop(0, '#4a0a16'); r.addColorStop(0.5, '#2a050e'); r.addColorStop(1, '#0d0104');
-  g.fillStyle = r; g.fillRect(0, 0, 512, 512);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  const t = new THREE.CanvasTexture(bgCanvas); t.colorSpace = THREE.SRGBColorSpace; return t;
 })();
 const camera = new THREE.PerspectiveCamera(32, 9 / 16, 0.1, 100);
 const CAM = { base: new THREE.Vector3(0, -0.55, 8.2), target: new THREE.Vector3(0, -0.6, 0) };
@@ -80,6 +86,19 @@ const C = {
   deep: new THREE.Color('#9E001C'), bright: new THREE.Color('#FF1E38'), crimson: new THREE.Color('#B0101E'),
   white: new THREE.Color('#FFF6CC'), amber: new THREE.Color('#FFA500'), orange: new THREE.Color('#FF3B00'), gold: new THREE.Color('#FFB52E'),
 };
+
+function setPalette(pal) {
+  if (!pal || typeof pal !== 'object') return;
+  if (pal.deep) C.deep.set(pal.deep);
+  if (pal.bright) C.bright.set(pal.bright);
+  if (pal.crimson) C.crimson.set(pal.crimson);
+  if (pal.amber) C.amber.set(pal.amber);
+  if (pal.orange) C.orange.set(pal.orange);
+  if (pal.gold) C.gold.set(pal.gold);
+  paintBackground(pal.bg0 || '#4a0a16', pal.bg1 || '#2a050e', pal.bg2 || '#0d0104');
+  if (pal.text) document.body.style.color = pal.text;
+  if (pal.name) document.title = `${pal.name} · Sentinel Mode`;
+}
 
 // uniforms shared by every material that sits on the body
 const U = {
@@ -1361,7 +1380,11 @@ function deformPoint(p) {
 
 // ------------------------------------------------------------------------------------------------ the Ultron window
 const OK_PARENT = (o) => { try { const u = new URL(o); return ['localhost', '127.0.0.1'].includes(u.hostname) && u.port === location.port; } catch { return false; } };
-addEventListener('message', (e) => { if (OK_PARENT(e.origin) && e.data?.state) setState(e.data.state, 'ultron'); });
+addEventListener('message', (e) => {
+  if (!OK_PARENT(e.origin)) return;
+  if (e.data?.state) setState(e.data.state, 'ultron');
+  if (e.data?.palette) setPalette(e.data.palette);
+});
 
 // ------------------------------------------------------------------------------------------------ sizing & loop
 function fit() {
@@ -1388,6 +1411,7 @@ requestAnimationFrame(frame);
 
 window.Sentinel = {
   setState: (s) => setState(s, 'api'),
+  setPalette,
   getState: () => st.state,
   debug: { scene, camera, bloom, RIP, U, RADAR, renderer, head, fx, st, get contours() { return contours; } },
 };

@@ -9,18 +9,31 @@ const MAX_MS = 10000;
 type Clip = { blob: Blob; secs: number };
 type Voice = { lines: string[]; enrolled: boolean } | null;
 
-// What Ultron can do, grouped, with something to say for each (matches its tools).
-const SKILLS: Array<[string, string, string]> = [
-  ['Everyday', 'Weather, web search, news, reminders, your Google Calendar, a morning brief', '“Ultron, remind me at 6 to call mom”'],
-  ['Mail', 'Reads your unread Gmail and drafts replies; nothing is sent until you say yes', '“Ultron, any new email?”'],
-  ['Your PC', 'Opens and closes apps and sites, finds and moves files, music and volume, brightness, lock, sleep, startup apps, clean temp files', '“Ultron, open Spotify and turn the volume up”'],
-  ['Screen and browser', 'Reads what is on your screen, drives a browser (open, click, type, read pages)', '“Ultron, what is on my screen?”'],
-  ['Memory', 'Remembers facts you tell it, recalls or forgets them', '“Ultron, remember I live in Pune”'],
-  ['Security', 'Bug-bounty recon on programs you are authorized for, with findings and a report', '“Ultron, start a bug bounty on example.com”'],
-  ['Your voice', 'Answers only your voice once it has learned it. Reset it any time in Settings', '“Ultron, learn my voice” · “forget my voice”'],
-];
+// What the assistant can do, grouped, with dynamic persona wake word examples.
+function buildSkills(wake: string): Array<[string, string, string]> {
+  return [
+    ['Everyday', 'Weather, web search, news, reminders, your Google Calendar, a morning brief', `“${wake}, remind me at 6 to call mom”`],
+    ['Mail', 'Reads your unread Gmail and drafts replies; nothing is sent until you say yes', `“${wake}, any new email?”`],
+    ['Your PC', 'Opens and closes apps and sites, finds and moves files, music and volume, brightness, lock, sleep, startup apps, clean temp files', `“${wake}, open Spotify and turn the volume up”`],
+    ['Screen and browser', 'Reads what is on your screen, drives a browser (open, click, type, read pages)', `“${wake}, what is on my screen?”`],
+    ['Memory', 'Remembers facts you tell it, recalls or forgets them', `“${wake}, remember I live in Pune”`],
+    ['Security', 'Bug-bounty recon on programs you are authorized for, with findings and a report', `“${wake}, start a bug bounty on example.com”`],
+    ['Your voice', 'Answers only your voice once it has learned it. Reset it any time in Settings', `“${wake}, learn my voice” · “forget my voice”`],
+  ];
+}
 
-export function UltronTour({ start, onClose }: { start: number; onClose: () => void }) {
+export function UltronTour({
+  start,
+  onClose,
+  personaName = 'Ultron',
+  wakeWord = 'Ultron',
+}: {
+  start: number;
+  onClose: () => void;
+  personaName?: string;
+  wakeWord?: string;
+}) {
+  const SKILLS = buildSkills(wakeWord);
   const [step, setStep] = useState(start);
   const [voice, setVoice] = useState<Voice>(null);
   useEffect(() => {
@@ -43,8 +56,8 @@ export function UltronTour({ start, onClose }: { start: number; onClose: () => v
         <small className="jv-tour-count">Step {step + 1} of {steps.length} · {steps[step]}</small>
         {step === 0 && (
           <>
-            <h2>I'm Ultron</h2>
-            <p>Your assistant on this PC. I answer questions, run your PC, read your mail, set reminders and check on your system, all by voice.</p>
+            <h2>I'm {personaName}</h2>
+            <p>Your assistant on this PC. I answer questions, run your PC, read your mail, set reminders and check on your system, all by voice. Switch between Ultron, J.A.R.V.I.S., F.R.I.D.A.Y., Vision, E.D.I.T.H., Jocasta, and Karen anytime in Settings or by voice.</p>
             <p>This quick setup shows you around and learns your voice, so I only take orders from you. It takes about a minute.</p>
           </>
         )}
@@ -52,7 +65,7 @@ export function UltronTour({ start, onClose }: { start: number; onClose: () => v
           <>
             <h2>Talking to me</h2>
             <ul>
-              <li>Start with <b>“Ultron”</b>, then ask. For a minute after I answer, just keep talking.</li>
+              <li>Start with <b>“{wakeWord}”</b> (or any character name when auto-summon is on), then ask. For a minute after I answer, just keep talking.</li>
               <li>Press <kbd>Space</kbd> or click the orb to turn listening on and off.</li>
               <li>Talk over me, or say <b>“stop”</b>, to cut me off.</li>
               <li>Prefer typing? Use the box at the bottom.</li>
@@ -90,9 +103,10 @@ export function UltronTour({ start, onClose }: { start: number; onClose: () => v
             <h2>You're set</h2>
             <p>Try saying:</p>
             <ul>
-              <li>“Ultron, what's the weather?”</li>
-              <li>“Ultron, what's on my screen?”</li>
-              <li>“Ultron, remind me in ten minutes to stretch.”</li>
+              <li>“{wakeWord}, what's the weather?”</li>
+              <li>“{wakeWord}, what's on my screen?”</li>
+              <li>“{wakeWord}, remind me in ten minutes to stretch.”</li>
+              <li>“Switch to Friday” (or Jarvis, Vision, Edith, Jocasta, Karen)</li>
             </ul>
             <p>Press <kbd>Space</kbd> to start listening.</p>
           </>

@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
-from typing import List, Optional
+from contextlib import contextmanager
+from typing import Iterator, List, Optional
 
 from ultron.core.registry import SpeechRegistry
 from ultron.speech._stubs import Segment, SpeechBackend, TranscriptionResult
@@ -21,6 +22,35 @@ except ImportError:
     ctranslate2 = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _prefer_offline_hf(enabled: bool) -> Iterator[None]:
+    """Use offline HF Hub mode so cached models load without network waits."""
+    if not enabled:
+        yield
+        return
+    prev_env = os.environ.get("HF_HUB_OFFLINE")
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    hc = None
+    prev_const = None
+    try:
+        import huggingface_hub.constants as hc_mod
+
+        hc = hc_mod
+        prev_const = hc.HF_HUB_OFFLINE
+        hc.HF_HUB_OFFLINE = True
+    except Exception:
+        hc = None
+    try:
+        yield
+    finally:
+        if prev_env is None:
+            os.environ.pop("HF_HUB_OFFLINE", None)
+        else:
+            os.environ["HF_HUB_OFFLINE"] = prev_env
+        if hc is not None and prev_const is not None:
+            hc.HF_HUB_OFFLINE = prev_const
 
 
 @SpeechRegistry.register("faster-whisper")
@@ -77,6 +107,17 @@ class FasterWhisperBackend(SpeechBackend):
         )
         return fallback
 
+    def _is_cached_locally(self) -> bool:
+        """Return True if the model dir or HF snapshot is already on disk."""
+        if os.path.isdir(self._model_size):
+            return True
+        try:
+            from faster_whisper.utils import download_model
+
+            return bool(download_model(self._model_size, local_files_only=True))
+        except Exception:
+            return False
+
     def _ensure_model(self) -> WhisperModel:
         """Lazy-load the Whisper model on first use."""
         if self._model is None:
@@ -87,11 +128,12 @@ class FasterWhisperBackend(SpeechBackend):
                 )
                 raise ImportError(self._last_error)
             compute_type = self._resolve_compute_type()
-            self._model = WhisperModel(
-                self._model_size,
-                device=self._device,
-                compute_type=compute_type,
-            )
+            with _prefer_offline_hf(self._is_cached_locally()):
+                self._model = WhisperModel(
+                    self._model_size,
+                    device=self._device,
+                    compute_type=compute_type,
+                )
         self._last_error = None
         return self._model
 

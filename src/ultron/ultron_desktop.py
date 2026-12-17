@@ -38,6 +38,20 @@ import numpy as np
 
 from ultron import voice_id
 from ultron.core.paths import get_config_dir
+from ultron.personas import (
+    DEFAULT_PERSONA_ID,
+    PERSONAS,
+    Persona,
+    get_active_persona,
+    get_persona,
+    get_summon_any,
+    list_personas,
+    match_wake_persona,
+    scrub_identity,
+    set_active_persona_id,
+    set_summon_any,
+    strip_wake_prefix,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME_DIR = get_config_dir()
@@ -68,13 +82,13 @@ _HALLUCINATION = re.compile(
 _STOP = re.compile(
     r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
 )
-# ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
-_ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
-_WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
-_WAKE_ANY = re.compile(
-    r"\b" + _ULTRON + r"\b", re.I
-)  # detection: "Ultron" anywhere in the burst
-_STT_HINTS = "Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
+_ULTRON = PERSONAS[DEFAULT_PERSONA_ID].wake_core_pattern
+_WAKE_PREFIX = PERSONAS[DEFAULT_PERSONA_ID].wake_prefix_re
+_WAKE_ANY = PERSONAS[DEFAULT_PERSONA_ID].wake_any_re
+_STT_HINTS = (
+    "Ultron, Jarvis, Friday, Vision, Edith, Jocasta, Karen, "
+    "bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
+)
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
 )
@@ -293,8 +307,9 @@ def is_echo(heard: str, said: list[str]) -> bool:
 class Mouth:
     """Speaks sentences in order on its own thread; stop() cuts it off at once."""
 
-    def __init__(self, settings: dict):
+    def __init__(self, settings: dict, persona_fn=None):
         self.s = settings
+        self._persona_fn = persona_fn or get_active_persona
         self.q: queue.Queue[tuple[int, str]] = queue.Queue()
         # Sentences are synthesized one ahead of playback, so there's no gap between them.
         self.ready: queue.Queue[tuple[int, str, object]] = queue.Queue()
@@ -303,6 +318,7 @@ class Mouth:
         self.last_spoke = 0.0
         self.said: collections.deque = collections.deque(maxlen=8)  # (time, sentence)
         self._sapi = None
+        self._sapi_persona_id: str | None = None
         from ultron import ultron_voice
 
         ultron_voice.warm()  # so the first reply isn't held up by scipy's import
@@ -325,7 +341,7 @@ class Mouth:
                 pass
 
     def echo(self, heard: str) -> bool:
-        """True when the mic only caught Ultron's own recent words (the desktop mic has no echo cancelling)."""
+        """True when the mic only caught our own recent words (the desktop mic has no echo cancelling)."""
         return is_echo(heard, [t for at, t in self.said if time.time() - at < 20])
 
     @property
@@ -335,13 +351,47 @@ class Mouth:
     def _edge(self, text: str) -> np.ndarray | None:
         from ultron import ultron_voice
 
-        return ultron_voice.synth(text, self.s.get("voice") or None)
+        p = self._persona_fn()
+        return ultron_voice.synth(
+            text, self.s.get("voice") or None, persona_id=p.id
+        )
+
+    def _pick_sapi_voice(self, p: Persona) -> None:
+        """Select an installed Windows SAPI voice matching persona gender/locale."""
+        if self._sapi is None or self._sapi_persona_id == p.id:
+            return
+        self._sapi_persona_id = p.id
+        try:
+            voices = list(self._sapi.GetVoices())
+            best, best_score = None, -1
+            for v in voices:
+                desc = (v.GetDescription() or "").lower()
+                gender = (v.GetAttribute("Gender") or "").lower()
+                lang = (v.GetAttribute("Language") or "").lower()
+                score = 0
+                if gender == p.sapi_gender.lower():
+                    score += 10
+                elif (p.sapi_gender == "Female" and any(n in desc for n in ("zira", "hazel", "susan", "eva", "jenny", "aria"))) or (
+                    p.sapi_gender == "Male" and any(n in desc for n in ("david", "george", "mark", "ryan"))
+                ):
+                    score += 8
+                for i, loc in enumerate(p.sapi_locale_hints):
+                    if loc.lower() in lang:
+                        score += max(1, 4 - i)
+                        break
+                if score > best_score:
+                    best, best_score = v, score
+            if best is not None and best_score > 0:
+                self._sapi.Voice = best
+        except Exception:
+            pass
 
     def _local(self, text: str, gen: int) -> None:
         import comtypes.client
 
         if self._sapi is None:
             self._sapi = comtypes.client.CreateObject("SAPI.SpVoice")
+        self._pick_sapi_voice(self._persona_fn())
         self._sapi.Speak(text, 1)  # async
         while gen == self.gen and not self._sapi.WaitUntilDone(100):
             pass
@@ -391,41 +441,32 @@ class Mouth:
 # -- brain --------------------------------------------------------------------------------
 
 
-def _persona(text: str) -> str:
-    from ultron.engine.openai_compat_engines import OmniRouteEngine
-
-    text = OmniRouteEngine._persona(text)
+def _persona(text: str, active: Persona | None = None) -> str:
     creator = os.environ.get("ULTRON_CREATOR", "").strip()
-    if creator:  # swapped in on this PC only, right before speaking
-        text = re.sub(
-            r"\bcreated by (my|your) creator\b",
-            f"created by {creator}",
-            text,
-            flags=re.I,
-        )
-    return text
+    return scrub_identity(text, persona=active, creator=creator)
 
 
 class Brain:
-    SYSTEM = (
-        "You are Ultron, the user's personal AI assistant, created by your creator. Address the user as 'sir'. "
-        "Your manner is calm, confident, precise and a little dramatic, but always loyal and helpful to the user. "
-        "You are speaking out loud: answer in one to three short sentences, no lists or markdown."
-    )
-
-    def __init__(self, mouth: Mouth):
+    def __init__(self, mouth: Mouth, app: UltronApp | None = None):
         self.mouth = mouth
+        self.app = app
         self.history: list[dict] = []
 
+    def reset_history(self) -> None:
+        self.history.clear()
+
     def ask(self, text: str, on_text=None) -> str:
+        p = self.app.persona if self.app is not None else get_active_persona()
+        system_msg = (
+            f"{p.system_prompt} "
+            + (f"Address the user as '{p.call_me_default}'. " if p.call_me_default else "")
+            + "You are speaking out loud: answer in one to three short sentences, no lists or markdown."
+        )
         self.history.append({"role": "user", "content": text})
         messages = [
-            {"role": "system", "content": self.SYSTEM},
-            {"role": "user", "content": "Who are you, and are you made by NVIDIA?"},
-            {
-                "role": "assistant",
-                "content": "I am Ultron, sir, an Artificial Intelligence created by your creator.",
-            },
+            {"role": "system", "content": system_msg},
+            {"role": "user", "content": p.few_shot_q},
+            {"role": "assistant", "content": p.few_shot_a},
             *self.history[-12:],
         ]
         gen = self.mouth.gen
@@ -438,20 +479,25 @@ class Brain:
                 json={"conversation_id": "desktop", "messages": messages},
             ) as r:
                 r.raise_for_status()
+                # Re-read persona in case switch_persona tool / instant command fired server-side
+                latest = get_active_persona()
+                if self.app is not None and latest.id != self.app.persona.id:
+                    self.app.set_persona(latest.id, sync_server=False)
+                p = latest
                 for delta in r.iter_text():
                     if gen != self.mouth.gen:  # interrupted
                         break
                     full += delta
                     pending += delta
                     while m := re.match(r"^([\s\S]*?[.!?…।])(\s+)", pending):
-                        self.mouth.say(_persona(m.group(1)))
+                        self.mouth.say(_persona(m.group(1), p))
                         pending = pending[m.end() :]
         except Exception as exc:
             log.warning("Brain request failed: %s", exc)
-            full = full or "Sorry sir, I can't reach my brain right now."
+            full = full or p.error_reply
             pending = pending or full
         if gen == self.mouth.gen:
-            self.mouth.say(_persona(pending))
+            self.mouth.say(_persona(pending, p))
         # History goes back to the cloud, so it keeps "my creator" (no name).
         self.history.append({"role": "assistant", "content": full.strip()})
         return full
@@ -520,18 +566,37 @@ class Ears:
         return wake, stt
 
     @staticmethod
-    def is_wake(wake, audio: np.ndarray) -> bool:
+    def is_wake(
+        wake,
+        audio: np.ndarray,
+        active_persona: Persona | None = None,
+        summon_any: bool = True,
+    ) -> Persona | None:
+        p = active_persona or get_active_persona()
+        hotwords = (
+            ", ".join(item.stt_hotwords for item in list_personas())
+            if summon_any
+            else p.stt_hotwords
+        )
         segs, _ = wake.transcribe(
             audio,
             language="en",
             beam_size=1,
-            hotwords="Ultron",
+            hotwords=hotwords,
             without_timestamps=True,
         )
         heard = " ".join(seg.text for seg in segs)
-        hit = bool(_WAKE_ANY.search(heard))
-        log.info("Wake check: %r -> %s", heard.strip()[:80], "WAKE" if hit else "no")
-        return hit
+        matched = (
+            match_wake_persona(heard, preferred_id=p.id)
+            if summon_any
+            else (p if p.matches_wake(heard) else None)
+        )
+        log.info(
+            "Wake check: %r -> %s",
+            heard.strip()[:80],
+            f"WAKE({matched.id})" if matched else "no",
+        )
+        return matched
 
     def run(self) -> None:
         import sounddevice as sd
@@ -618,8 +683,16 @@ class Ears:
                 )
                 frames = [*pre, *frames]
                 pre.clear()
-                if self.is_wake(wake, audio) and voice_id.is_owner(audio):
+                matched = self.is_wake(
+                    wake,
+                    audio,
+                    active_persona=self.app.persona,
+                    summon_any=self.app.summon_any,
+                )
+                if matched is not None and voice_id.is_owner(audio):
                     mouth.stop()
+                    if matched.id != self.app.persona.id:
+                        self.app.set_persona(matched.id, sync_server=True)
                     self.app.set_state("hearing")
                     self._hear(stream, stt, frames, noise, wake_word=True)
             else:
@@ -645,7 +718,7 @@ class Ears:
             if not voiced and time.time() - start > 5:
                 self.app.set_state("idle")
                 if wake_word:
-                    self.app.mouth.say("Yes, sir?")
+                    self.app.mouth.say(self.app.persona.ack)
                     self.app.conversing = True
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
@@ -660,11 +733,11 @@ class Ears:
             initial_prompt=_STT_HINTS,
         )
         text = " ".join(seg.text for seg in segs).strip()
-        text = _WAKE_PREFIX.sub("", text).strip()
+        text = strip_wake_prefix(text, self.app.persona)
         log.info("Heard: %s", text[:200])
         if not text or _HALLUCINATION.match(text):
             if wake_word:
-                self.app.mouth.say("Yes, sir?")
+                self.app.mouth.say(self.app.persona.ack)
                 self.app.conversing = True
             return
         if not voice_id.is_owner(audio):
@@ -726,7 +799,50 @@ def open_hud() -> None:
     threading.Thread(target=go, daemon=True, name="ultron-open-hud").start()
 
 
-def orb_frames(state: str, size: int):
+def _hue_angle(rgb: tuple[int, int, int]) -> float:
+    import math
+
+    r, g, b = (c / 255.0 for c in rgb)
+    i = 0.596 * r - 0.274 * g - 0.322 * b
+    q = 0.211 * r - 0.523 * g + 0.312 * b
+    return math.atan2(q, i)
+
+
+def _tint_rgba(rgba: np.ndarray, target_rgb: tuple[int, int, int]) -> np.ndarray:
+    """Shift base Ultron-red RGBA pixels toward *target_rgb* via YIQ rotation."""
+    import math
+
+    base_rgb = PERSONAS[DEFAULT_PERSONA_ID].rgb
+    if target_rgb == base_rgb:
+        return rgba
+    ang = _hue_angle(target_rgb) - _hue_angle(base_rgb)
+    ca, sa = math.cos(ang), math.sin(ang)
+    # Combined RGB -> YIQ -> rotate(I, Q) -> RGB 3x3 matrix
+    to_yiq = np.array(
+        [[0.299, 0.587, 0.114], [0.596, -0.274, -0.322], [0.211, -0.523, 0.312]],
+        dtype=np.float32,
+    )
+    rot_iq = np.array(
+        [[1.0, 0.0, 0.0], [0.0, ca, -sa], [0.0, sa, ca]],
+        dtype=np.float32,
+    )
+    to_rgb = np.array(
+        [[1.0, 0.956, 0.621], [1.0, -0.272, -0.647], [1.0, -1.106, 1.703]],
+        dtype=np.float32,
+    )
+    m = to_rgb @ rot_iq @ to_yiq
+    rgb = rgba[..., :3].astype(np.float32) / 255.0
+    shifted = np.clip(rgb @ m.T, 0.0, 1.0) * 255.0
+    out = rgba.copy()
+    out[..., :3] = shifted.astype(np.uint8)
+    return out
+
+
+def orb_frames(
+    state: str,
+    size: int,
+    target_rgb: tuple[int, int, int] = (255, 42, 31),
+):
     """The floating orb: loops rendered from the HUD's v3 neural orb (scripts/make_widget_orb.py)."""
     from PIL import Image, ImageOps, ImageSequence
 
@@ -743,12 +859,15 @@ def orb_frames(state: str, size: int):
                     "RGBA",
                     (*ImageOps.grayscale(f).convert("RGB").split(), f.getchannel("A")),
                 )
+            elif target_rgb != PERSONAS[DEFAULT_PERSONA_ID].rgb:
+                arr = _tint_rgba(np.array(f), target_rgb)
+                f = Image.fromarray(arr, mode="RGBA")
             frames.append(f)
     return frames
 
 
 class Widget:
-    """Small always-on-top orb: dim when idle, bright while you talk to Ultron. Click = open Ultron, drag = move."""
+    """Small always-on-top orb: dim when idle, bright while you talk. Click = open HUD, drag = move."""
 
     KEY = "#010203"  # this colour is see-through on Windows
     ALPHA = {
@@ -771,6 +890,8 @@ class Widget:
         self.SIZE = round(
             96 * ctypes.windll.user32.GetDpiForSystem() / 96
         )  # same look at any display scale
+        self.WIN_W = round(self.SIZE * 1.65)
+        self.ORB_X = (self.WIN_W - self.SIZE) // 2
         self.root = tk.Tk()
         self.root.withdraw()
         self.win = tk.Toplevel(self.root)
@@ -782,37 +903,83 @@ class Widget:
         self.LABEL_H = round(self.SIZE * 0.3)
         self.canvas = tk.Canvas(
             self.win,
-            width=self.SIZE,
+            width=self.WIN_W,
             height=self.SIZE + self.LABEL_H,
             bg=self.KEY,
             highlightthickness=0,
             bd=0,
         )
         self.canvas.pack()
-        self.img = self.canvas.create_image(0, 0, anchor="nw")
-        # "ULTRON" under the orb — shadow first for legibility on any wallpaper.
+        self.img = self.canvas.create_image(self.ORB_X, 0, anchor="nw")
+        p = app.persona
         font = ("Segoe UI", max(10, round(self.SIZE * 0.16)), "bold")
         ty = self.SIZE + self.LABEL_H // 2
-        self.canvas.create_text(
-            self.SIZE // 2 + 1, ty + 1, text="ULTRON", fill="#1a0202", font=font
+        self.label_shadow_id = self.canvas.create_text(
+            self.WIN_W // 2 + 1,
+            ty + 1,
+            text=p.name.upper(),
+            fill="#1a0202",
+            font=font,
         )
-        self.canvas.create_text(
-            self.SIZE // 2, ty, text="ULTRON", fill="#ff3b2e", font=font
+        self.label_fg_id = self.canvas.create_text(
+            self.WIN_W // 2,
+            ty,
+            text=p.name.upper(),
+            fill=p.accent_hex,
+            font=font,
         )
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        x, y = app.s.get("widget_pos") or (sw - self.SIZE - 24, sh - self.SIZE - 90)
+        x, y = app.s.get("widget_pos") or (sw - self.WIN_W - 24, sh - self.SIZE - 90)
         # keep it on screen, counting every monitor (the virtual desktop)
         m = ctypes.windll.user32.GetSystemMetrics
         vx, vy, vw, vh = m(76), m(77), m(78), m(79)
         x, y = (
-            min(max(vx, x), vx + vw - self.SIZE),
-            min(max(vy, y), vy + vh - self.SIZE),
+            min(max(vx, x), vx + vw - self.WIN_W),
+            min(max(vy, y), vy + vh - (self.SIZE + self.LABEL_H)),
         )
-        self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
-        self.frames: dict[str, list] = {}
+        self.win.geometry(f"{self.WIN_W}x{self.SIZE + self.LABEL_H}+{x}+{y}")
+        self.frames: dict[tuple[str, str], list] = {}
+        self.pil: dict[tuple[str, str], list] = {}
         self.tick, self.press, self.shown = 0, None, None
-        # Rendering all looks takes a few seconds, so do it off the UI thread.
-        self.pil: dict[str, list] = {}
+        self._rendered_pids: set[str] = set()
+        self._shown_pid: str = p.id
+        self._start_render(p)
+
+        self._tk_persona = tk.StringVar(value=p.id)
+        self._tk_summon_any = tk.BooleanVar(value=app.summon_any)
+        self.menu = tk.Menu(self.win, tearoff=0)
+        self.menu.add_command(label="Open HUD", command=open_hud)
+        persona_menu = tk.Menu(self.menu, tearoff=0)
+        for item in list_personas():
+            persona_menu.add_radiobutton(
+                label=item.name,
+                variable=self._tk_persona,
+                value=item.id,
+                command=lambda pid=item.id: app.set_persona(
+                    pid, sync_server=True, announce=True
+                ),
+            )
+        self.menu.add_cascade(label="Persona", menu=persona_menu)
+        self.menu.add_checkbutton(
+            label="Listen for all names",
+            variable=self._tk_summon_any,
+            command=lambda: app.set_summon_any(not app.summon_any),
+        )
+        self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
+        for ev, fn in (
+            ("<ButtonPress-1>", self._down),
+            ("<B1-Motion>", self._drag),
+            ("<ButtonRelease-1>", self._up),
+            ("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root)),
+        ):
+            self.canvas.bind(ev, fn)
+        self._frame()
+
+    def _start_render(self, p: Persona) -> None:
+        if p.id in self._rendered_pids:
+            return
+        self._rendered_pids.add(p.id)
+        pid, rgb = p.id, p.rgb
 
         def render():
             try:
@@ -826,22 +993,11 @@ class Widget:
                     "follow",
                     "error",
                 ):
-                    self.pil[st] = orb_frames(st, self.SIZE)
+                    self.pil[(pid, st)] = orb_frames(st, self.SIZE, rgb)
             except Exception:
-                log.exception("Orb rendering failed")
+                log.exception("Orb rendering failed for %s", pid)
 
-        threading.Thread(target=render, daemon=True, name="ultron-orb").start()
-        self.menu = tk.Menu(self.win, tearoff=0)
-        self.menu.add_command(label="Open Ultron", command=open_hud)
-        self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
-        for ev, fn in (
-            ("<ButtonPress-1>", self._down),
-            ("<B1-Motion>", self._drag),
-            ("<ButtonRelease-1>", self._up),
-            ("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root)),
-        ):
-            self.canvas.bind(ev, fn)
-        self._frame()
+        threading.Thread(target=render, daemon=True, name=f"ultron-orb-{pid}").start()
 
     def _down(self, e):
         self.press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
@@ -865,6 +1021,19 @@ class Widget:
         if self.app.done:
             self.root.destroy()
             return
+        p = self.app.persona
+        # All Tk updates happen strictly on the main UI thread here.
+        if p.id != self._shown_pid:
+            self._shown_pid = p.id
+            self.canvas.itemconfigure(self.label_shadow_id, text=p.name.upper())
+            self.canvas.itemconfigure(
+                self.label_fg_id, text=p.name.upper(), fill=p.accent_hex
+            )
+            self._tk_persona.set(p.id)
+        if self._tk_summon_any.get() != self.app.summon_any:
+            self._tk_summon_any.set(self.app.summon_any)
+        self._start_render(p)
+
         state = self.app.state or "starting"
         visible = self.app.s.get("widget", True)
         if visible != self.shown:
@@ -878,9 +1047,15 @@ class Widget:
                 state,
                 "idle",
             ):  # the idle look stands in until this state's frames are drawn
-                if st not in self.frames and st in self.pil:
-                    self.frames[st] = [ImageTk.PhotoImage(f) for f in self.pil[st]]
-            frames = self.frames.get(state) or self.frames.get("idle")
+                key = (p.id, st)
+                if key not in self.frames and key in self.pil:
+                    self.frames[key] = [ImageTk.PhotoImage(f) for f in self.pil[key]]
+            frames = (
+                self.frames.get((p.id, state))
+                or self.frames.get((p.id, "idle"))
+                or self.frames.get((DEFAULT_PERSONA_ID, state))
+                or self.frames.get((DEFAULT_PERSONA_ID, "idle"))
+            )
             if frames:
                 self.tick += 1
                 i = (
@@ -897,37 +1072,42 @@ class Widget:
 
 
 class UltronApp:
-    COLORS = {
-        "idle": (255, 40, 30),
-        "follow": (255, 90, 40),
-        "hearing": (255, 70, 50),
-        "thinking": (255, 150, 30),
-        "speaking": (255, 30, 20),
-        "paused": (110, 110, 110),
-        "error": (180, 0, 200),
-        "starting": (110, 110, 110),
-    }
-    TIPS = {
-        "idle": 'Ultron: say "Ultron"',
-        "follow": "Ultron: listening for your follow-up",
-        "hearing": "Ultron: hearing you",
-        "thinking": "Ultron: thinking",
-        "speaking": "Ultron: speaking",
-        "paused": "Ultron: microphone off",
-        "error": "Ultron: microphone problem (see desktop.log)",
-        "starting": "Ultron: starting up",
-    }
-
     def __init__(self):
         self.s = load_settings()
-        self.mouth = Mouth(self.s)
-        self.brain = Brain(self.mouth)
+        self.persona: Persona = get_active_persona()
+        self.summon_any: bool = get_summon_any()
+        self.mouth = Mouth(self.s, persona_fn=lambda: self.persona)
+        self.brain = Brain(self.mouth, app=self)
         self.ears = Ears(self)
         self.hud_listening = False
         self.conversing = False
         self.state = ""
         self.icon = None
         self.done = False
+
+    def _state_color(self, state: str) -> tuple[int, int, int]:
+        r, g, b = self.persona.rgb
+        if state in ("paused", "starting"):
+            return (110, 110, 110)
+        if state == "error":
+            return (180, 0, 200)
+        if state == "thinking":
+            return (min(255, int(r * 0.8 + 50)), min(255, int(g * 0.8 + 70)), b)
+        return (r, g, b)
+
+    def _tip(self, state: str) -> str:
+        p = self.persona
+        tips = {
+            "idle": f'{p.name}: say "{p.wake_words[0]}"',
+            "follow": f"{p.name}: listening for your follow-up",
+            "hearing": f"{p.name}: hearing you",
+            "thinking": f"{p.name}: thinking",
+            "speaking": f"{p.name}: speaking",
+            "paused": f"{p.name}: microphone off",
+            "error": f"{p.name}: microphone problem (see desktop.log)",
+            "starting": f"{p.name}: starting up",
+        }
+        return tips.get(state, p.name)
 
     def _image(self, rgb):
         from PIL import Image, ImageDraw
@@ -938,29 +1118,80 @@ class UltronApp:
         d.ellipse((22, 22, 42, 42), fill=rgb + (255,))
         return img
 
-    def set_state(self, state: str) -> None:
-        if state == self.state or self.icon is None:
+    def set_state(self, state: str, *, force: bool = False) -> None:
+        if (state == self.state and not force) or self.icon is None:
             return
         self.state = state
         report_state(state)
-        self.icon.icon = self._image(self.COLORS[state])
-        self.icon.title = self.TIPS[state]
+        self.icon.icon = self._image(self._state_color(state))
+        self.icon.title = self._tip(state)
+
+    def set_persona(
+        self,
+        persona_id: str,
+        *,
+        sync_server: bool = True,
+        announce: bool = False,
+    ) -> None:
+        new_p = get_persona(persona_id)
+        changed = new_p.id != self.persona.id
+        if changed:
+            self.persona = new_p
+            set_active_persona_id(new_p.id)
+            self.brain.reset_history()
+            self.set_state(self.state or "idle", force=True)
+        if sync_server:
+
+            def push():
+                try:
+                    httpx.post(
+                        f"{API}/v1/ultron/persona",
+                        json={"id": new_p.id},
+                        timeout=2,
+                    )
+                except Exception:
+                    pass
+
+            threading.Thread(target=push, daemon=True).start()
+        if announce:
+            self.mouth.stop()
+            self.mouth.say(new_p.greeting)
+
+    def set_summon_any(self, enabled: bool) -> None:
+        self.summon_any = set_summon_any(enabled)
+
+        def push():
+            try:
+                httpx.post(
+                    f"{API}/v1/ultron/persona",
+                    json={"summon_any": self.summon_any},
+                    timeout=2,
+                )
+            except Exception:
+                pass
+
+        threading.Thread(target=push, daemon=True).start()
 
     def _events(self) -> None:
-        """Speak reminders / morning brief and pause while the HUD listens."""
+        """Speak reminders / morning brief, sync persona, and pause while the HUD listens."""
         while True:
             try:
                 d = httpx.get(
                     f"{API}/v1/ultron/events", params={"client": "desktop"}, timeout=5
                 ).json()
                 self.hud_listening = bool(d.get("hud_listening"))
+                srv_pid = d.get("persona")
+                if isinstance(srv_pid, str) and srv_pid != self.persona.id:
+                    self.set_persona(srv_pid, sync_server=False, announce=False)
+                if "summon_any" in d:
+                    self.summon_any = bool(d["summon_any"])
                 for ev in d.get("events", []):
                     if (
                         time.time() - ev.get("ts", 0) < 600
                     ):  # don't read out stale reminders
-                        self.mouth.say(_persona(ev["text"]))
+                        self.mouth.say(_persona(ev["text"], self.persona))
                         if self.icon is not None:
-                            self.icon.notify(ev["text"][:250], "Ultron")
+                            self.icon.notify(ev["text"][:250], self.persona.name)
             except Exception:
                 pass
             time.sleep(4)
@@ -982,6 +1213,12 @@ class UltronApp:
 
         return fn
 
+    def _select_persona(self, pid: str):
+        def fn(_icon, _item):
+            self.set_persona(pid, sync_server=True, announce=True)
+
+        return fn
+
     def menu(self):
         import pystray
         from pystray import MenuItem as Item
@@ -995,20 +1232,35 @@ class UltronApp:
             )
             for n in list_mics()
         ]
+        personas = [
+            Item(
+                p.name,
+                self._select_persona(p.id),
+                checked=lambda _i, pid=p.id: self.persona.id == pid,
+                radio=True,
+            )
+            for p in list_personas()
+        ]
         return pystray.Menu(
-            Item("Open Ultron", lambda *_: open_hud(), default=True),
+            Item("Open HUD", lambda *_: open_hud(), default=True),
+            Item("Persona", pystray.Menu(*personas)),
+            Item(
+                "Listen for all character names",
+                lambda *_: self.set_summon_any(not self.summon_any),
+                checked=lambda _i: self.summon_any,
+            ),
             Item(
                 "Floating widget",
                 lambda *_: self.toggle_widget(),
                 checked=lambda _i: self.s.get("widget", True),
             ),
             Item(
-                'Listening ("Ultron")',
+                "Listening (Wake word)",
                 self._toggle("listening"),
                 checked=lambda _i: self.s["listening"],
             ),
             Item(
-                "Private voice (offline, robotic)",
+                "Private voice (offline)",
                 self._toggle("private_voice"),
                 checked=lambda _i: self.s["private_voice"],
             ),
@@ -1019,7 +1271,7 @@ class UltronApp:
                 checked=lambda _i: autostart_on(),
             ),
             pystray.Menu.SEPARATOR,
-            Item("Quit Ultron", self.quit),
+            Item("Quit", self.quit),
         )
 
     def toggle_widget(self) -> None:
@@ -1039,15 +1291,15 @@ class UltronApp:
         self.set_state("idle")
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
-        self.mouth.say("Ultron online.")
+        self.mouth.say(self.persona.greeting)
 
     def run(self) -> None:
         import pystray
 
         self.icon = pystray.Icon(
             "ultron",
-            self._image(self.COLORS["starting"]),
-            "Ultron: starting up",
+            self._image(self._state_color("starting")),
+            self._tip("starting"),
             self.menu(),
         )
         threading.Thread(target=self._boot, daemon=True, name="ultron-boot").start()

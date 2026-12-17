@@ -119,42 +119,16 @@ class OmniRouteEngine(_OpenAICompatibleEngine):
         return {"reasoning_effort": effort, **kwargs} if effort else kwargs
 
     @staticmethod
-    def _persona(text: str) -> str:
-        """Nemotron ignores persona prompts, so fix its self-description here.
+    def _persona(text: str, persona=None) -> str:
+        """Rewrite leaked upstream model identities into the active persona.
 
         Says "created by my creator"; the real name is only swapped in at the
         last hop (TelegramChannel.send / the voice page), so it never lands in
-        conversation history that gets sent back upstream. ponytail:
-        non-streamed replies only; the voice page fixes its own stream.
+        conversation history that gets sent back upstream.
         """
-        import re
+        from ultron.personas import scrub_identity
 
-        by = "created by my creator"
-        text = re.sub(
-            r"\b(a |an )?(large )?language model (called |named )?Nemotron\b",
-            "Ultron",
-            text,
-            flags=re.I,
-        )
-        text = re.sub(r"\bNemotron\b", "Ultron", text, flags=re.I)
-        text = re.sub(
-            r"\b(a |an )?(large )?language model\b",
-            "an Artificial Intelligence",
-            text,
-            flags=re.I,
-        )
-        text = re.sub(
-            r"\b(trained|created|made|developed|built) by (the )?(researchers |team )?(from |at )?NVIDIA( researchers| team)?",
-            by,
-            text,
-            flags=re.I,
-        )
-        return re.sub(
-            r"\b(created |made |built )?by (your|my|the user's) creator\b",
-            by,
-            text,
-            flags=re.I,
-        )
+        return scrub_identity(text, persona=persona)
 
     def generate(self, messages, *, model, **kwargs):  # type: ignore[override]
         try:

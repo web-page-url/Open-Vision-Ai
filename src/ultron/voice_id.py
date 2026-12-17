@@ -30,11 +30,16 @@ THRESHOLD = float(os.environ.get("ULTRON_VOICE_ID", "0.3"))
 MIN_SECONDS = 0.8  # shorter clips ("yes", "stop") can't be judged: let them through
 SR = 16000
 # Read-aloud lines for learning a voice, like phone assistants use.
-LINES = [
-    "Ultron, what's the weather like today?",
-    "Ultron, open my email and read the latest message.",
-    "Ultron, set a timer for ten minutes and remind me to stretch.",
-]
+def lines_for_persona(name: str = "Ultron") -> list[str]:
+    """Return read-aloud voice enrollment sentences addressed to *name*."""
+    return [
+        f"{name}, what's the weather like today?",
+        f"{name}, open my email and read the latest message.",
+        f"{name}, set a timer for ten minutes and remind me to stretch.",
+    ]
+
+
+LINES = lines_for_persona("Ultron")
 
 
 @lru_cache(maxsize=1)

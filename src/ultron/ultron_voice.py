@@ -62,25 +62,79 @@ def warm() -> None:
     threading.Thread(target=load, name="ultron-voice-warm", daemon=True).start()
 
 
-def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
-    """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet (Edge TTS)."""
+def _resolve_profile(
+    voice: str | None = None,
+    pitch: str | None = None,
+    rate: str | None = None,
+    fx_amount: float | None = None,
+    persona_id: str | None = None,
+) -> tuple[str, str, str, str, float, str]:
+    """Resolve effective (voice_en, voice_hi, pitch, rate, fx_amount, fallback_en)."""
+    from ultron.personas import get_active_persona, get_persona
+
+    p = get_persona(persona_id) if persona_id else get_active_persona()
+    v_en = voice or os.environ.get("ULTRON_VOICE") or p.voice_en
+    v_hi = os.environ.get("ULTRON_HINDI_VOICE") or p.voice_hi
+    v_pitch = pitch if pitch is not None else (os.environ.get("ULTRON_PITCH") or p.pitch)
+    v_rate = rate if rate is not None else (os.environ.get("ULTRON_RATE") or p.rate)
+    if fx_amount is not None:
+        v_fx = float(fx_amount)
+    elif os.environ.get("ULTRON_FX") is not None:
+        v_fx = float(os.environ["ULTRON_FX"])
+    else:
+        v_fx = float(p.fx_amount)
+    fallback_en = (
+        "en-US-AriaNeural" if p.sapi_gender == "Female" else "en-US-ChristopherNeural"
+    )
+    return v_en, v_hi, v_pitch, v_rate, v_fx, fallback_en
+
+
+def synth(
+    text: str,
+    voice: str | None = None,
+    *,
+    pitch: str | None = None,
+    rate: str | None = None,
+    fx_amount: float | None = None,
+    persona_id: str | None = None,
+) -> tuple[np.ndarray, int]:
+    """Text -> (mono float32 audio with optional persona DSP effect, sample rate)."""
     import edge_tts
     import soundfile as sf
 
-    async def grab() -> bytes:
+    v_en, v_hi, v_pitch, v_rate, v_fx, fallback_en = _resolve_profile(
+        voice=voice,
+        pitch=pitch,
+        rate=rate,
+        fx_amount=fx_amount,
+        persona_id=persona_id,
+    )
+    is_hi = bool(re.search("[\u0900-\u097f]", text))
+    chosen = v_hi if is_hi else v_en
+
+    async def grab(selected_voice: str) -> bytes:
         buf = b""
         async for chunk in edge_tts.Communicate(
             text,
-            HINDI_VOICE if re.search("[\u0900-\u097f]", text) else voice or VOICE,
-            rate=RATE,
-            pitch=PITCH,
+            selected_voice,
+            rate=v_rate,
+            pitch=v_pitch,
         ).stream():
             if chunk["type"] == "audio":
                 buf += chunk["data"]
         return buf
 
-    data, sr = sf.read(io.BytesIO(asyncio.run(grab())), dtype="float32")
-    return fx(data, sr), sr
+    try:
+        raw = asyncio.run(grab(chosen))
+        if not raw:
+            raise RuntimeError("empty edge-tts audio")
+    except Exception:
+        if is_hi or chosen == fallback_en:
+            raise
+        raw = asyncio.run(grab(fallback_en))
+
+    data, sr = sf.read(io.BytesIO(raw), dtype="float32")
+    return fx(data, sr, amount=v_fx), sr
 
 
 def wav_bytes(
