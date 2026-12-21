@@ -87,14 +87,20 @@ def draw_overlay(  # noqa: PLR0913
     verb: str = "",
     step: int = 0,
     typed: str = "",
+    accent: tuple[int, int, int] | None = None,
 ) -> None:
     """Draw one overlay frame onto img (RGBA). Coordinates are in img pixels.
 
     tip: cursor tip. trail: recent tips, oldest first. target: (x0, y0, x1, y1) of the
     control being acted on; lock 0..1 animates the brackets in. ripple 0..1 after a
     click. label/verb/step: the chip beside the cursor. typed: text being typed.
+    accent: optional active persona RGB colour for working states.
     """
-    c = COLOUR.get(state, RED)
+    c = (
+        accent
+        if accent and state in ("idle", "thinking", "flying", "click", "typing")
+        else COLOUR.get(state, RED)
+    )
     glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
     g = ImageDraw.Draw(glow)
     d = ImageDraw.Draw(img)

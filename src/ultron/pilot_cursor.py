@@ -26,7 +26,19 @@ logger = logging.getLogger(__name__)
 BOX = (560, 240)  # the window, at 100 % scale
 TIP = (70, 60)  # where the dart's tip sits inside it
 LINGER_S = 2.5  # the "done" chip stays this long after a run
+ACCENT_TTL_S = 0.5  # refresh active persona RGB at most twice a second
 _thread: threading.Thread | None = None
+_accent_cache: list = [0.0, (255, 42, 31)]
+
+
+def _accent_rgb(now: float) -> tuple[int, int, int]:
+    """Return the active persona's RGB, cached so 60 FPS draws skip disk I/O."""
+    if now - _accent_cache[0] >= ACCENT_TTL_S:
+        from ultron import personas
+
+        _accent_cache[1] = personas.get_active_persona().rgb
+        _accent_cache[0] = now
+    return _accent_cache[1]
 
 
 class _BMI(ctypes.Structure):  # BITMAPINFOHEADER (no colour table for 32-bit)
@@ -153,6 +165,7 @@ def _loop() -> None:  # noqa: PLR0915
             verb=c["verb"],
             step=c["step"],
             typed=c["typed"],
+            accent=_accent_rgb(now),
         )
         a = np.asarray(img, dtype=np.uint16)
         alpha = a[..., 3:4]

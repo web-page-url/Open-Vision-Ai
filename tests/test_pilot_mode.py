@@ -194,3 +194,149 @@ def test_open_app_understands_edge_browser(monkeypatch):
         "open_app", {"name": "the Edge browser"}, "open the edge browser"
     )
     assert asked == ["edge"] and out == "Opened the Edge browser."
+
+
+def test_pilot_prompt_and_set_on_use_active_persona(monkeypatch):
+    from ultron import personas
+
+    prev = personas.get_active_persona_id()
+    personas.set_active_persona_id("jarvis")
+    try:
+        jarvis = personas.get_persona("jarvis")
+        assert "J.A.R.V.I.S." in p.set_on(True)
+        assert "J.A.R.V.I.S." in p.set_on(False)
+        seen_sys = []
+        calls, run_tool = _setup(monkeypatch, ['done "All set, sir."'])
+
+        def fake_stream(msgs):
+            seen_sys.append(msgs[0]["content"])
+            return iter(['done "All set, sir."'])
+
+        monkeypatch.setattr(p, "_stream", fake_stream)
+        said = list(p.run("t", "check calculator", run_tool))
+        assert said == ["All set, sir."]
+        assert seen_sys and "J.A.R.V.I.S." in seen_sys[0]
+        assert jarvis.pilot_style in seen_sys[0]
+        assert jarvis.call_me_default in seen_sys[0]
+    finally:
+        personas.set_active_persona_id(prev)
+
+
+def test_pilot_inline_wake_word_strips_prefix_and_switches_prompt(monkeypatch):
+    from ultron import personas
+
+    prev = personas.get_active_persona_id()
+    personas.set_active_persona_id("ultron")
+    try:
+        seen_sys = []
+        calls, run_tool = _setup(monkeypatch, ['done "42, sir."'])
+
+        def fake_stream(msgs):
+            seen_sys.append(msgs[0]["content"])
+            return iter(['done "42, sir."'])
+
+        monkeypatch.setattr(p, "_stream", fake_stream)
+        said = list(
+            p.run("t", "Hey Jarvis, open Calculator and add 12 and 30", run_tool)
+        )
+        assert calls[0] == ("open_app", {"name": "Calculator"})
+        assert seen_sys and "J.A.R.V.I.S." in seen_sys[0]
+        assert said == ["42, sir."]
+    finally:
+        personas.set_active_persona_id(prev)
+
+
+def test_pilot_pill_and_cursor_render_accept_persona_accent():
+    from PIL import Image
+
+    from ultron import cursor_render, personas, pilot_pill
+
+    jarvis_rgb = personas.get_persona("jarvis").rgb
+    im = pilot_pill.render("looking", 1, 1.2, 5, 1.0, accent=jarvis_rgb)
+    assert im.size == (pilot_pill.W, pilot_pill.H)
+    assert im.getpixel((0, 0)) == pilot_pill.KEY
+
+    canvas = Image.new("RGBA", (240, 120), (0, 0, 0, 0))
+    cursor_render.draw_overlay(
+        canvas,
+        1.0,
+        tip=(40, 40),
+        state="flying",
+        t=1.0,
+        trail=[(20, 40)],
+        label="Calculator",
+        verb="open",
+        step=1,
+        accent=jarvis_rgb,
+    )
+    pixels = list(canvas.get_flattened_data())
+    assert any((r, g, b) == jarvis_rgb and a > 0 for r, g, b, a in pixels)
+
+
+def test_pilot_cursor_caches_persona_accent_between_frames(monkeypatch):
+    from ultron import personas, pilot_cursor
+
+    calls = []
+    monkeypatch.setattr(pilot_cursor, "_accent_cache", [0.0, (0, 0, 0)])
+
+    def fake_active():
+        calls.append(1)
+        return personas.get_persona("jarvis")
+
+    monkeypatch.setattr(personas, "get_active_persona", fake_active)
+    assert pilot_cursor._accent_rgb(100.0) == personas.get_persona("jarvis").rgb
+    assert pilot_cursor._accent_rgb(100.016) == personas.get_persona("jarvis").rgb
+    assert len(calls) == 1
+    assert pilot_cursor._accent_rgb(101.0) == personas.get_persona("jarvis").rgb
+    assert len(calls) == 2
+
+
+def test_desktop_pill_frame_updates_when_persona_changes(monkeypatch):
+    from PIL import Image, ImageTk
+
+    from ultron import personas, pilot_pill, ultron_desktop
+
+    rendered = []
+    monkeypatch.setattr(ImageTk, "PhotoImage", lambda im: im)
+    monkeypatch.setattr(
+        pilot_pill,
+        "render",
+        lambda status, step, secs, tick, k, accent=None: (
+            rendered.append((status, accent)) or Image.new("RGB", (10, 10))
+        ),
+    )
+
+    class _DummyPill:
+        def deiconify(self):
+            pass
+
+        def withdraw(self):
+            pass
+
+        def attributes(self, *_a):
+            pass
+
+        def configure(self, **_kw):
+            pass
+
+    w = ultron_desktop.Widget.__new__(ultron_desktop.Widget)
+    w.pill = _DummyPill()
+    w.pill_label = _DummyPill()
+    w.pill_shown = True
+    w.pill_last = ()
+    w.pill_k = 1.0
+    w.tick = 1
+    w.app = types.SimpleNamespace(
+        pilot="looking",
+        pilot_info={"step": 1, "since": 0.0, "took": 0.0},
+        persona=personas.get_persona("ultron"),
+    )
+
+    w._pill_frame()
+    w.app.persona = personas.get_persona("jarvis")
+    w._pill_frame()
+
+    assert rendered == [
+        ("looking", personas.get_persona("ultron").rgb),
+        ("looking", personas.get_persona("jarvis").rgb),
+    ]

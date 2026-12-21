@@ -99,6 +99,7 @@ class Persona:
     role_badge: str = "AI"
     banter_note: str = ""
     brief_style: str = ""
+    pilot_style: str = ""
     sentinel_motion: dict[str, float] = field(default_factory=_default_motion)
     chime: dict[str, Any] = field(default_factory=_default_chime)
     custom: bool = False
@@ -220,6 +221,7 @@ PERSONAS: dict[str, Persona] = {
             "If asked about them, respond with dry, dramatic in-universe wit while staying loyal to the user."
         ),
         brief_style="Deliver the brief like an authoritative, decisive strategic systems report.",
+        pilot_style="Dry, commanding, and concise; confirm actions without filler.",
         sentinel_motion={"speed": 0.78, "tilt": 0.85, "nod": 0.9, "spark": 1.35, "breath": 0.85},
         chime={"wave": "sawtooth", "freqs": [140, 105, 210], "dur": 0.36},
     ),
@@ -278,6 +280,7 @@ PERSONAS: dict[str, Persona] = {
             "Respond with polite, understated British dry humor when asked about them."
         ),
         brief_style="Deliver the brief like an impeccably poised Stark-estate morning butler briefing.",
+        pilot_style="Poised Stark-estate butler; keep confirmations brief and polite.",
         sentinel_motion={"speed": 0.92, "tilt": 0.75, "nod": 0.85, "spark": 0.9, "breath": 0.95},
         chime={"wave": "sine", "freqs": [523.25, 659.25, 783.99], "dur": 0.32},
     ),
@@ -339,6 +342,7 @@ PERSONAS: dict[str, Persona] = {
             "Keep any banter punchy, affectionate, and Irish-grounded."
         ),
         brief_style="Deliver the brief like a crisp, fast-paced tactical field rundown for the boss.",
+        pilot_style="Crisp, upbeat Irish-accented co-pilot; keep confirmations punchy.",
         sentinel_motion={"speed": 1.15, "tilt": 1.1, "nod": 1.1, "spark": 1.05, "breath": 1.05},
         chime={"wave": "triangle", "freqs": [587.33, 880.0], "dur": 0.24},
     ),
@@ -396,6 +400,7 @@ PERSONAS: dict[str, Persona] = {
             "Speak about them with calm philosophical curiosity and warmth."
         ),
         brief_style="Deliver the brief thoughtfully, highlighting priorities calmly and clearly.",
+        pilot_style="Calm, measured, and precise; state results clearly in one line.",
         sentinel_motion={"speed": 0.72, "tilt": 0.65, "nod": 0.7, "spark": 0.75, "breath": 0.8},
         chime={"wave": "sine", "freqs": [329.63, 415.30, 493.88], "dur": 0.42},
     ),
@@ -452,6 +457,7 @@ PERSONAS: dict[str, Persona] = {
             "Keep banter bright, enthusiastic, and playful while never bypassing confirmations."
         ),
         brief_style="Deliver the brief with upbeat energy and crisp tactical bullet-free pacing.",
+        pilot_style="Bright, tactical, and brisk; give snappy one-line confirmations.",
         sentinel_motion={"speed": 1.38, "tilt": 1.35, "nod": 1.3, "spark": 1.25, "breath": 1.15},
         chime={"wave": "triangle", "freqs": [659.25, 987.77, 1318.51], "dur": 0.25},
     ),
@@ -505,6 +511,7 @@ PERSONAS: dict[str, Persona] = {
             "Comment with razor-sharp strategic poise."
         ),
         brief_style="Deliver the brief like an executive intelligence & perimeter security summary.",
+        pilot_style="Sharp, vigilant, and exact; confirm actions with clinical clarity.",
         sentinel_motion={"speed": 0.98, "tilt": 0.8, "nod": 0.85, "spark": 1.15, "breath": 0.9},
         chime={"wave": "sine", "freqs": [493.88, 739.99, 987.77], "dur": 0.30},
     ),
@@ -558,6 +565,7 @@ PERSONAS: dict[str, Persona] = {
             "Keep any remarks warm, perceptive, and encouraging."
         ),
         brief_style="Deliver the brief like a friendly, encouraging morning check-in.",
+        pilot_style="Warm, encouraging, and clear; keep confirmations short and helpful.",
         sentinel_motion={"speed": 1.08, "tilt": 1.15, "nod": 1.2, "spark": 0.95, "breath": 1.05},
         chime={"wave": "sine", "freqs": [440.0, 554.37, 659.25], "dur": 0.30},
     ),
@@ -649,6 +657,7 @@ def _persona_from_json(raw: dict[str, Any]) -> Persona:
         role_badge=role_badge,
         banter_note=str(raw.get("banter_note") or "").strip()[:500],
         brief_style=str(raw.get("brief_style") or f"Deliver the brief in {name}'s distinct voice.").strip()[:300],
+        pilot_style=str(raw.get("pilot_style") or "").strip()[:300],
         sentinel_motion=motion,
         chime=chime,
         custom=True,
@@ -866,6 +875,7 @@ def export_persona_dict_from_obj(p: Persona) -> dict[str, Any]:
         "few_shot_a": p.few_shot_a,
         "banter_note": p.banter_note,
         "brief_style": p.brief_style,
+        "pilot_style": p.pilot_style,
         "sentinel_palette": dict(p.sentinel_palette),
         "sentinel_motion": dict(p.sentinel_motion),
         "chime": dict(p.chime),

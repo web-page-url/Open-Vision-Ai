@@ -1236,12 +1236,25 @@ class Widget:
         secs = (
             time.time() - info["since"] if working and info["since"] else info["took"]
         )
-        frame = (status, info["step"], round(secs, 1), self.tick if working else 0)
+        frame = (
+            status,
+            info["step"],
+            round(secs, 1),
+            self.tick if working else 0,
+            self.app.persona.id,
+        )
         if frame == self.pill_last:  # idle: nothing moves, nothing to draw
             return
         self.pill_last = frame
         self.pill.attributes("-topmost", True)
-        img = pilot_pill.render(status, info["step"], secs, self.tick, self.pill_k)
+        img = pilot_pill.render(
+            status,
+            info["step"],
+            secs,
+            self.tick,
+            self.pill_k,
+            accent=self.app.persona.rgb,
+        )
         self.pill_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
         self.pill_label.configure(image=self.pill_img)
 

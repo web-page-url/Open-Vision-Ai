@@ -45,11 +45,19 @@ def _mix(a: tuple[int, ...], b: tuple[int, ...], t: float) -> tuple[int, ...]:
     return tuple(round(x + (y - x) * t) for x, y in zip(a, b, strict=False))
 
 
-def render(status: str, step: int, secs: float, tick: int, scale: float) -> Image.Image:
+def render(
+    status: str,
+    step: int,
+    secs: float,
+    tick: int,
+    scale: float,
+    accent: tuple[int, int, int] | None = None,
+) -> Image.Image:
     """One frame. *tick* counts frames (~14 a second) and drives the motion."""
     s = SS * scale
     w, h = round(W * s), round(H * s)
-    acc = ACCENT[mood(status)]
+    m = mood(status)
+    acc = accent if m == "busy" and accent else ACCENT[m]
     working = mood(status) == "busy" and status not in ("ready", "")
     img = Image.new("RGB", (w, h), KEY)
 

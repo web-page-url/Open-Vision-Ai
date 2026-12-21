@@ -165,13 +165,49 @@ def _cursor_pos() -> tuple[int, int]:
 # -- the run ---------------------------------------------------------------------
 
 
+def _prompt(persona=None) -> str:  # noqa: ANN001
+    """Build Pilot's system prompt for the given or currently active persona."""
+    from ultron import personas
+
+    p = persona or personas.get_active_persona()
+    tail = PROMPT.split("\n", 1)[1]
+    style = p.pilot_style or p.tagline
+    call_me = (
+        f" Address the user as '{p.call_me_default}' when natural."
+        if p.call_me_default
+        else ""
+    )
+    return (
+        f"You are {p.name} in Pilot mode ({p.tagline}): "
+        f"you operate the user's Windows PC for them.\n"
+        f"Tone for say/done: {style}.{call_me}\n{tail}"
+    )
+
+
+def _resolve_inline_persona(said: str):  # -> tuple[Persona, str]
+    """If *said* opens with a wake prefix (e.g. 'Hey Jarvis, open ...'), use it."""
+    from ultron import personas
+
+    text = (said or "").strip()
+    active_p = personas.get_active_persona()
+    for cand in (active_p, *personas.all_personas_map().values()):
+        stripped = cand.wake_prefix_re.sub("", text).strip()
+        if stripped != text and stripped:
+            return cand, stripped
+    return active_p, text
+
+
 def set_on(on: bool) -> str:
+    from ultron import personas
+
+    p = personas.get_active_persona()
     STATE.update(on=on, at=time.time(), status="ready" if on else "")
     if on:
         return (
-            "Pilot mode on. Tell me what to do on your PC. Press Esc twice to stop me."
+            f"{p.name} Pilot mode on. Tell me what to do on your PC. "
+            "Press Esc twice to stop me."
         )
-    return "Pilot mode off."
+    return f"{p.name} Pilot mode off."
 
 
 def active() -> bool:
@@ -339,6 +375,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
     if not _RUN.acquire(blocking=False):
         yield "I'm already driving. Press Esc twice to stop me first."
         return
+    persona, said = _resolve_inline_persona(said)
     stop = _Stop()
     STATE.update(step=0, since=time.time(), took=0.0)
     desktop_control.GLIDE = True  # the pointer flies to each target, so you see it move
@@ -399,7 +436,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
             m = _WINDOW.search(screen)
             app = json.loads(f'"{m[1]}"') if m else ""
             msgs = [
-                {"role": "system", "content": PROMPT},
+                {"role": "system", "content": _prompt(persona)},
                 {
                     "role": "user",
                     "content": f"Request: {said}\n\nDone so far:\n"
@@ -474,7 +511,7 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
         logger.warning("Pilot run failed: %s", exc)
         _cursor(state="error")
         yield finish(
-            "Pilot mode hit a problem talking to my brain. Try again in a moment.",
+            f"{persona.error_reply} (Pilot mode hit a problem.)",
             "error",
         )
     finally:
