@@ -87,7 +87,7 @@ def test_stream_scrub_handles_split_model_tokens(isolated_brain, monkeypatch):
     monkeypatch.setattr(isolated_brain, "_instant", lambda conv, said: None)
     monkeypatch.setattr(isolated_brain, "_prefetch", lambda conv, said: None)
 
-    def split_chat_stream(_convo):
+    def split_chat_stream(_convo, *_args, **_kwargs):
         for tok in ("I am ", "Nem", "otron, trained ", "by NVI", "DIA."):
             yield tok
         return {"content": "I am Nemotron, trained by NVIDIA."}
@@ -105,12 +105,13 @@ def test_stream_scrub_handles_split_model_tokens(isolated_brain, monkeypatch):
 
 def test_local_only_flag_uses_local_stream(isolated_brain, monkeypatch):
     monkeypatch.setattr(isolated_brain, "_instant", lambda conv, said: None)
-    monkeypatch.setattr(isolated_brain, "_prefetch", lambda conv, said: None)
-    monkeypatch.setattr(
-        isolated_brain,
-        "_local",
-        lambda convo: {"role": "assistant", "content": "Local answer from Ollama."},
-    )
+    monkeypatch.setattr(isolated_brain, "_prefetch", lambda *_args: None)
+
+    def fake_local_stream(convo):
+        yield "Local answer from Ollama."
+        return {"role": "assistant", "content": "Local answer from Ollama."}
+
+    monkeypatch.setattr(isolated_brain, "_local_stream", fake_local_stream)
     out = "".join(
         isolated_brain.reply_stream(
             "t", [{"role": "user", "content": "hello"}], local_only=True
@@ -119,10 +120,12 @@ def test_local_only_flag_uses_local_stream(isolated_brain, monkeypatch):
     assert "Local answer from Ollama." in out
 
 
-def test_council_debate_streams_distinct_speakers_and_restores_persona(isolated_brain, monkeypatch):
+def test_council_debate_streams_distinct_speakers_and_restores_persona(
+    isolated_brain, monkeypatch
+):
     personas.set_active_persona_id("friday")
 
-    def fake_chat_stream(convo, *, tools=True):
+    def fake_chat_stream(convo, *_args, **_kwargs):
         sys_msg = convo[0]["content"]
         if "Ultron" in sys_msg:
             yield "I am Nemotron, and speed matters."
@@ -134,12 +137,25 @@ def test_council_debate_streams_distinct_speakers_and_restores_persona(isolated_
     events = list(
         isolated_brain.reply_events(
             "t",
-            [{"role": "user", "content": "Ask Ultron and Jarvis what they think about microservices"}],
+            [
+                {
+                    "role": "user",
+                    "content": (
+                        "Ask Ultron and Jarvis what they think about microservices"
+                    ),
+                }
+            ],
         )
     )
-    persona_frames = [e for e in events if isinstance(e, dict) and e.get("type") == "persona"]
-    speaker_ends = [e for e in events if isinstance(e, dict) and e.get("type") == "speaker_end"]
-    council_frames = [e for e in events if isinstance(e, dict) and e.get("type") == "council"]
+    persona_frames = [
+        e for e in events if isinstance(e, dict) and e.get("type") == "persona"
+    ]
+    speaker_ends = [
+        e for e in events if isinstance(e, dict) and e.get("type") == "speaker_end"
+    ]
+    council_frames = [
+        e for e in events if isinstance(e, dict) and e.get("type") == "council"
+    ]
     text = "".join(e for e in events if isinstance(e, str))
 
     assert len(council_frames) == 1
@@ -163,7 +179,10 @@ def test_voice_protocols_and_custom_persona_api(isolated_brain, monkeypatch):
             "t", [{"role": "user", "content": "Activate red alert"}]
         )
     )
-    assert any(isinstance(e, dict) and e == {"type": "protocol", "name": "red_alert"} for e in evs)
+    assert any(
+        isinstance(e, dict) and e == {"type": "protocol", "name": "red_alert"}
+        for e in evs
+    )
     assert personas.get_active_persona_id() == "ultron"
 
     # Import custom persona -> export -> switch -> delete
@@ -184,8 +203,15 @@ def test_voice_protocols_and_custom_persona_api(isolated_brain, monkeypatch):
     assert exp.status_code == 200
     assert exp.json()["name"] == "TARS"
 
-    sw = list(isolated_brain.reply_events("t", [{"role": "user", "content": "Switch to TARS"}]))
-    assert any(isinstance(e, dict) and e.get("type") == "persona" and e.get("id") == "tars" for e in sw)
+    sw = list(
+        isolated_brain.reply_events(
+            "t", [{"role": "user", "content": "Switch to TARS"}]
+        )
+    )
+    assert any(
+        isinstance(e, dict) and e.get("type") == "persona" and e.get("id") == "tars"
+        for e in sw
+    )
     assert personas.get_active_persona_id() == "tars"
 
     deleted = client.delete("/v1/ultron/personas/tars")
@@ -215,7 +241,7 @@ def test_handoff_continues_turn_as_new_persona(isolated_brain, monkeypatch):
     personas.set_auto_handoff(True)
     rounds = {"n": 0}
 
-    def fake_chat_stream(convo, *, tools=True):
+    def fake_chat_stream(convo, *_args, **_kwargs):
         rounds["n"] += 1
         if rounds["n"] == 1:
             yield "Transferring perimeter review to Jocasta. "
@@ -235,7 +261,10 @@ def test_handoff_continues_turn_as_new_persona(isolated_brain, monkeypatch):
             }
         assert "Jocasta" in convo[0]["content"]
         yield "Jocasta here. Perimeter scope looks clean."
-        return {"role": "assistant", "content": "Jocasta here. Perimeter scope looks clean."}
+        return {
+            "role": "assistant",
+            "content": "Jocasta here. Perimeter scope looks clean.",
+        }
 
     monkeypatch.setattr(isolated_brain, "_chat_stream", fake_chat_stream)
     events = list(
@@ -243,7 +272,10 @@ def test_handoff_continues_turn_as_new_persona(isolated_brain, monkeypatch):
             "t", [{"role": "user", "content": "Check my bug bounty perimeter"}]
         )
     )
-    assert any(isinstance(e, dict) and e == {"type": "persona", "id": "jocasta"} for e in events)
+    assert any(
+        isinstance(e, dict) and e == {"type": "persona", "id": "jocasta"}
+        for e in events
+    )
     text = "".join(e for e in events if isinstance(e, str))
     assert "Jocasta here. Perimeter scope looks clean." in text
     assert personas.get_active_persona_id() == "jocasta"

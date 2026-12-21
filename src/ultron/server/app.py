@@ -519,6 +519,12 @@ def create_app(
         except Exception as exc:
             logger.debug("Auth middleware init skipped: %s", exc)
 
+    # Requests from off this PC (the paired phone via Tailscale) need the
+    # phone key. Inside CORS, so preflights are answered before this runs.
+    from ultron import phone_link
+
+    app.add_middleware(phone_link.guard_middleware)
+
     # Register CORS last so it is the outermost middleware. In addition to
     # handling preflights, this ensures browser clients can read 401 responses
     # produced directly by AuthMiddleware instead of seeing an opaque CORS

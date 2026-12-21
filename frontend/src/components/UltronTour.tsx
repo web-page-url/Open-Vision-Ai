@@ -25,7 +25,9 @@ function buildSkills(wake: string): Array<[string, string, string]> {
     ['Mail', 'Reads your unread Gmail and drafts replies; nothing is sent until you say yes', `“${wake}, any new email?”`],
     ['Your PC', 'Opens and closes apps and sites, finds and moves files, music and volume, brightness, lock, sleep, startup apps, clean temp files', `“${wake}, open Spotify and turn the volume up”`],
     ['Screen and browser', 'Reads what is on your screen, drives a browser (open, click, type, read pages)', `“${wake}, what is on my screen?”`],
+    ['System', 'Live CPU, memory, graphics and app usage; a full system check scored in percent', `“${wake}, system check please”`],
     ['Memory', 'Remembers facts you tell it, recalls or forgets them', `“${wake}, remember I live in Pune”`],
+    ['Itself', 'Runs its own regression tests, checks the health of your PC, and restarts itself', `“${wake}, run a self test”`],
     ['Security', 'Bug-bounty recon on programs you are authorized for, with findings and a report', `“${wake}, start a bug bounty on example.com”`],
     ['Your voice', 'Answers only your voice once it has learned it. Reset it any time in Settings', `“${wake}, learn my voice” · “forget my voice”`],
   ];
@@ -120,7 +122,7 @@ export function UltronTour({
             <h2>Talking to me</h2>
             <ul>
               <li>Start with <b>“{wakeWord}”</b> (or any character name when auto-summon is on), then ask. For a minute after I answer, just keep talking.</li>
-              <li>Press <kbd>Space</kbd> or click the orb to turn listening on and off.</li>
+              <li>Press <kbd>Space</kbd>, click the orb, or toggle <b>Hands-free</b> to listen without pressing a button.</li>
               <li>Talk over me, or say <b>“stop”</b>, to cut me off.</li>
               <li>Prefer typing? Use the box at the bottom.</li>
               <li>Anything that sends, deletes, pays or posts waits for your <b>“yes”</b>.</li>
@@ -158,11 +160,11 @@ export function UltronTour({
             <p>Try saying:</p>
             <ul>
               <li>“{wakeWord}, what's the weather?”</li>
-              <li>“{wakeWord}, what's on my screen?”</li>
+              <li>“{wakeWord}, system check please.”</li>
               <li>“Ask Ultron and Jarvis what they think of this.”</li>
               <li>“Switch to Friday” (or Jarvis, Vision, Edith, Jocasta, Karen)</li>
             </ul>
-            <p>Press <kbd>Space</kbd> to start listening.</p>
+            <p>Press <kbd>Space</kbd> or turn on <b>Hands-free</b> below the orb to start listening.</p>
           </>
         )}
         <footer className="jv-tour-foot">

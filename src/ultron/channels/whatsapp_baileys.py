@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import subprocess
 import threading
@@ -125,8 +126,11 @@ class WhatsAppBaileysChannel(BaseChannel):
         node_modules = runtime / "node_modules"
         if not node_modules.exists():
             logger.info("Running npm install in %s", runtime)
+            # On Windows "npm" is npm.cmd; CreateProcess can't find or run the
+            # extensionless script (same as gui_cmd).
+            npm = (os.name == "nt" and shutil.which("npm.cmd")) or "npm"
             subprocess.run(
-                ["npm", "install", "--production"],
+                [npm, "install", "--production"],
                 cwd=str(runtime),
                 check=True,
                 capture_output=True,

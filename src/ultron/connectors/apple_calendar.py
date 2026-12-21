@@ -60,6 +60,11 @@ def _to_apple_ts(dt: datetime) -> float:
     return (dt - _APPLE_EPOCH).total_seconds()
 
 
+def _clock(dt: datetime) -> str:
+    """12-hour time without a leading zero (``%-I`` is not portable to Windows)."""
+    return dt.strftime("%I:%M %p").lstrip("0")
+
+
 def _open_db(path: Path) -> sqlite3.Connection | None:
     try:
         return sqlite3.connect(f"file:{path}?mode=ro", uri=True)
@@ -240,11 +245,13 @@ class AppleCalendarConnector(BaseConnector):
         )
 
         if all_day:
-            date_str = start_dt.strftime("%A, %B %-d %Y (all day)")
+            date_str = f"{start_dt:%A, %B} {start_dt.day} {start_dt:%Y} (all day)"
         else:
-            date_str = start_dt.strftime("%A, %B %-d %Y at %-I:%M %p")
+            date_str = (
+                f"{start_dt:%A, %B} {start_dt.day} {start_dt:%Y} at {_clock(start_dt)}"
+            )
             if end_dt:
-                date_str += end_dt.strftime(" – %-I:%M %p")
+                date_str += f" – {_clock(end_dt)}"
             if start_tz and start_tz != "_float":
                 date_str += f" ({start_tz})"
 

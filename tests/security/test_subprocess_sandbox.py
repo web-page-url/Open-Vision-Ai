@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import os
-import shlex
+import sys
 import tempfile
 
-from ultron.core import get_python_executable
 from ultron.security.subprocess_sandbox import (
     build_safe_env,
     kill_process_tree,
     run_sandboxed,
 )
+
+
+def _py(code: str) -> str:
+    """Portable shell command running a Python one-liner (no POSIX utilities)."""
+    return f'"{sys.executable}" -c "{code}"'
+
 
 # ---------------------------------------------------------------------------
 # build_safe_env tests
@@ -33,6 +38,10 @@ class TestBuildSafeEnv:
             "LC_CTYPE",
             "TMPDIR",
             "TZ",
+            "SYSTEMROOT",
+            "WINDIR",
+            "COMSPEC",
+            "PATHEXT",
         }
         for key in env:
             assert key in safe_keys
@@ -66,29 +75,34 @@ class TestBuildSafeEnv:
 
 class TestRunSandboxed:
     def test_simple_echo(self) -> None:
-        result = run_sandboxed("echo hello", timeout=10.0)
+        result = run_sandboxed(_py("print('hello')"), timeout=10.0)
         assert result.returncode == 0
         assert "hello" in result.stdout
         assert not result.timed_out
         assert not result.killed
 
     def test_timeout_kills_process(self) -> None:
-        result = run_sandboxed("sleep 60", timeout=1.0)
+        result = run_sandboxed(_py("import time; time.sleep(60)"), timeout=1.0)
         assert result.timed_out
         assert result.killed
         assert result.returncode == -1
 
     def test_working_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            result = run_sandboxed("pwd", working_dir=tmpdir, timeout=10.0)
+            result = run_sandboxed(
+                _py("import os; print(os.getcwd())"),
+                working_dir=tmpdir,
+                timeout=10.0,
+            )
             assert result.returncode == 0
-            assert tmpdir in result.stdout.strip()
+            # realpath: Windows temp dirs may come back as 8.3 short names
+            assert os.path.realpath(result.stdout.strip()) == os.path.realpath(tmpdir)
 
     def test_env_isolation(self) -> None:
         os.environ["TEST_SECRET"] = "super_secret_value"
         try:
             result = run_sandboxed(
-                'echo "val=$TEST_SECRET"',
+                _py("import os; print('val=' + os.environ.get('TEST_SECRET', ''))"),
                 timeout=10.0,
             )
             assert result.returncode == 0
@@ -99,7 +113,7 @@ class TestRunSandboxed:
     def test_output_truncation(self) -> None:
         # Generate output larger than max_output_bytes
         result = run_sandboxed(
-            f"{shlex.quote(get_python_executable())} -c \"print('A' * 200)\"",
+            _py("print('A' * 200)"),
             timeout=10.0,
             max_output_bytes=50,
         )
@@ -107,7 +121,7 @@ class TestRunSandboxed:
         assert len(result.stdout) <= 50
 
     def test_non_zero_exit_code(self) -> None:
-        result = run_sandboxed("exit 42", timeout=10.0)
+        result = run_sandboxed(_py("import sys; sys.exit(42)"), timeout=10.0)
         assert result.returncode == 42
         assert not result.timed_out
 

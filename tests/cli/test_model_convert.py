@@ -236,7 +236,7 @@ class TestModelConvert:
         monkeypatch.setattr(model_module, "load_config", lambda: FakeConfig())
 
         # Run the command
-        result = CliRunner().invoke(
+        result = CliRunner(env={"COLUMNS": "500"}).invoke(
             model,
             [
                 "convert",

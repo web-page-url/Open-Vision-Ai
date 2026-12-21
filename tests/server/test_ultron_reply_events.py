@@ -18,7 +18,7 @@ def _script(rounds: int):
     """A fake model that calls one tool for `rounds` rounds, then answers."""
     state = {"n": 0}
 
-    def chat_stream(_convo):
+    def chat_stream(_convo, *_a, **_k):
         state["n"] += 1
         if state["n"] <= rounds:
             call = {
@@ -27,17 +27,17 @@ def _script(rounds: int):
             }
             return {"content": "", "tool_calls": [call]}
             yield  # pragma: no cover - makes this a generator
-        yield "Done, "
+        yield "Here you go, "
         yield "sir."
-        return {"content": "Done, sir."}
+        return {"content": "Here you go, sir."}
 
     return chat_stream
 
 
 @pytest.fixture
 def brain(monkeypatch):
-    monkeypatch.setattr(ultron_brain, "_instant", lambda conv, said: None)
-    monkeypatch.setattr(ultron_brain, "_prefetch", lambda conv, said: None)
+    monkeypatch.setattr(ultron_brain, "_instant", lambda *a, **k: None)
+    monkeypatch.setattr(ultron_brain, "_prefetch", lambda *a, **k: None)
     monkeypatch.setattr(
         ultron_brain, "_run_tool", lambda conv, name, args, said="": "ok"
     )
@@ -67,14 +67,16 @@ def test_effort_grows_with_tool_rounds(brain, monkeypatch, rounds, levels):
         if isinstance(i, dict) and i["type"] == "tool"
     ]
     assert tools == [("open_app", "start"), ("open_app", "end")] * rounds
-    assert "".join(i for i in items if isinstance(i, str)).strip() == "Done, sir."
+    assert (
+        "".join(i for i in items if isinstance(i, str)).strip() == "Here you go, sir."
+    )
 
 
 def test_reply_stream_is_text_only(brain, monkeypatch):
     monkeypatch.setattr(brain, "_chat_stream", _script(2))
     parts = list(brain.reply_stream("t", MSGS))
     assert all(isinstance(p, str) for p in parts)
-    assert "".join(parts).strip() == "Done, sir."
+    assert "".join(parts).strip() == "Here you go, sir."
 
 
 def _client() -> TestClient:
@@ -89,7 +91,7 @@ def test_route_sends_frames_only_when_asked(brain, monkeypatch):
     plain = client.post("/v1/ultron/reply/stream", json={"messages": MSGS})
     assert plain.status_code == 200
     assert brain.EVENT_MARK not in plain.text
-    assert plain.text.strip() == "Done, sir."
+    assert plain.text.strip() == "Here you go, sir."
 
     monkeypatch.setattr(brain, "_chat_stream", _script(1))
     rich = client.post(
@@ -98,7 +100,7 @@ def test_route_sends_frames_only_when_asked(brain, monkeypatch):
     text, frames = _split(rich.text, brain.EVENT_MARK)
     assert {"type": "tool", "name": "open_app", "phase": "start"} in frames
     assert {"type": "effort", "level": "normal", "round": 1} in frames
-    assert text.strip() == "Done, sir."
+    assert text.strip() == "Here you go, sir."
 
 
 def _split(body: str, mark: str) -> tuple[str, list[dict]]:

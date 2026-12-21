@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -379,3 +380,28 @@ def written_sidecar(sidecar_path: Path, sample_sidecar_payload: dict) -> Path:
     """A written mining sidecar JSON file; returns the path."""
     sidecar_path.write_text(json.dumps(sample_sidecar_payload))
     return sidecar_path
+
+
+@pytest.fixture(autouse=True)
+def _testclient_is_local():
+    """TestClient sends Host: testserver; treat it as this PC so the phone-pairing
+    guard only bites in tests that send a phone's Host on purpose. Not via
+    monkeypatch: some fixtures call monkeypatch.undo() mid-test."""
+    from ultron import phone_link
+
+    phone_link.LOCAL_HOSTS.add("testserver")
+    yield
+    phone_link.LOCAL_HOSTS.discard("testserver")
+
+
+@pytest.fixture(autouse=True)
+def _reset_omniroute_cooldown():
+    """Clear ultron_brain's dead-OmniRoute cooldown between tests so an
+    unmocked ConnectError in one test never skips OmniRoute in a later test."""
+    mod = sys.modules.get("ultron.server.ultron_brain")
+    if mod is not None:
+        mod._OMNIROUTE_DOWN_UNTIL = 0.0
+    yield
+    mod = sys.modules.get("ultron.server.ultron_brain")
+    if mod is not None:
+        mod._OMNIROUTE_DOWN_UNTIL = 0.0

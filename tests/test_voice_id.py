@@ -89,3 +89,101 @@ def test_voice_check_takes_raw_pcm(tmp_path, monkeypatch):
     assert c.post(url, content=pcm).json()["owner"] is False
     assert got == [32000]  # resampled to 16 kHz
     voice_id._owner.cache_clear()
+
+
+def test_short_clip_cannot_answer_a_pending_yes(monkeypatch):
+    # #81: a "yes" too short to judge passes normally, but not while a send/post/PC
+    # action waits for one: then a stranger's "yes" would run it.
+    import time
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from ultron.server import ultron_brain
+
+    monkeypatch.setattr(voice_id, "active", lambda: True)
+    monkeypatch.setattr(voice_id, "score", lambda clip: None)  # too short to judge
+    monkeypatch.setattr(ultron_brain, "_DRAFTS", {})
+    app = FastAPI()
+    app.include_router(ultron_brain.ultron_router)
+    c = TestClient(app, base_url="http://127.0.0.1")
+    url = "/v1/ultron/voice/check?rate=16000"
+    yes = np.zeros(16000 // 2, np.int16).tobytes()  # half a second
+
+    assert c.post(url, content=yes).json() == {"owner": True, "score": None}
+    ultron_brain._DRAFTS["voice"] = {"ts": time.time(), "kind": "pc", "say": "?"}
+    got = c.post(url, content=yes).json()
+    assert got == {"owner": False, "score": None, "too_short": True}
+    assert c.post(url, content=b"").json()["owner"] is False  # nothing to judge at all
+    # An expired question no longer holds anything back.
+    ultron_brain._DRAFTS["voice"]["ts"] = time.time() - ultron_brain.PENDING_SECONDS - 1
+    assert c.post(url, content=yes).json()["owner"] is True
+    # A voice the model can judge still decides on its score.
+    ultron_brain._DRAFTS["voice"]["ts"] = time.time()
+    monkeypatch.setattr(voice_id, "score", lambda clip: 0.5)
+    assert c.post(url, content=yes).json()["owner"] is True
+
+
+def test_voice_check_stops_reading_when_upload_exceeds_limit(monkeypatch):
+    import asyncio
+
+    import pytest
+    from fastapi import HTTPException
+
+    from ultron.server import ultron_brain
+
+    monkeypatch.setattr(voice_id, "active", lambda: True)
+
+    class OversizedRequest:
+        headers = {"host": "127.0.0.1"}
+
+        async def stream(self):
+            # One chunk already exceeds the 30-second limit at 8 kHz.
+            yield b"\\0" * (8000 * 2 * 30 + 1)
+            raise AssertionError("The endpoint continued reading an oversized body")
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(ultron_brain.ultron_voice_check(OversizedRequest(), rate=8000))
+
+    assert exc_info.value.status_code == 413
+
+
+def test_cached_model_is_replaced_when_checksum_is_invalid(tmp_path, monkeypatch):
+    import hashlib
+
+    payload = b"valid model bytes"
+    monkeypatch.setattr(voice_id, "DIR", tmp_path)
+    monkeypatch.setattr(voice_id, "MODEL", tmp_path / "model.onnx")
+    monkeypatch.setattr(voice_id, "SHA256", hashlib.sha256(payload).hexdigest())
+    voice_id.MODEL.write_bytes(b"corrupt cached model")
+
+    response = type(
+        "R",
+        (),
+        {"content": payload, "raise_for_status": lambda self: None},
+    )()
+    calls = []
+    monkeypatch.setattr("httpx.get", lambda *a, **k: calls.append((a, k)) or response)
+
+    assert voice_id.ensure_model()
+    assert voice_id.MODEL.read_bytes() == payload
+    assert len(calls) == 1
+    assert not voice_id.MODEL.with_suffix(".part").exists()
+
+
+def test_cached_model_with_valid_checksum_is_reused(tmp_path, monkeypatch):
+    import hashlib
+
+    payload = b"already verified model"
+    monkeypatch.setattr(voice_id, "DIR", tmp_path)
+    monkeypatch.setattr(voice_id, "MODEL", tmp_path / "model.onnx")
+    monkeypatch.setattr(voice_id, "SHA256", hashlib.sha256(payload).hexdigest())
+    voice_id.MODEL.write_bytes(payload)
+
+    def unexpected_download(*args, **kwargs):
+        raise AssertionError("A valid cached model should not be downloaded again")
+
+    monkeypatch.setattr("httpx.get", unexpected_download)
+
+    assert voice_id.ensure_model()
+    assert voice_id.MODEL.read_bytes() == payload
