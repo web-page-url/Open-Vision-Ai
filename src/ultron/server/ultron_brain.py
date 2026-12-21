@@ -118,7 +118,7 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
     return f"{base}/chat/completions", {"Authorization": f"Bearer {key}"}, model
 
 
-LOCAL_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+LOCAL_URL = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
 
 _WAKE_NAMES_RE_STR = ""
@@ -659,13 +659,63 @@ def _skip_dead_omniroute(url: str, headers: dict[str, str]) -> bool:
     )
 
 
+def _ensure_ollama() -> bool:
+    """Start local `ollama serve` if installed and wait briefly for it to listen."""
+    import shutil
+    import subprocess
+
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    if not any(h in LOCAL_URL for h in ("127.0.0.1", "localhost")):
+        return False
+    exe = shutil.which("ollama")
+    if not exe:
+        return False
+    kwargs: dict[str, Any] = {
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = (
+            getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        )
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        subprocess.Popen([exe, "serve"], **kwargs)
+    except OSError as exc:
+        logger.warning("Could not auto-start ollama serve: %s", exc)
+        return False
+    deadline = time.monotonic() + 6.0
+    while time.monotonic() < deadline:
+        try:
+            if httpx.get(f"{LOCAL_URL}/api/tags", timeout=1.0).status_code == 200:
+                logger.info("Auto-started local Ollama server at %s", LOCAL_URL)
+                return True
+        except Exception:
+            pass
+        time.sleep(0.25)
+    return False
+
+
 def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
     t = time.time()
-    r = httpx.post(
-        f"{LOCAL_URL}/api/chat",
-        json=_local_payload(messages, stream=False),
-        timeout=httpx.Timeout(120, connect=2.0),
-    )
+    payload = _local_payload(messages, stream=False)
+    try:
+        r = httpx.post(
+            f"{LOCAL_URL}/api/chat",
+            json=payload,
+            timeout=httpx.Timeout(120, connect=2.0),
+        )
+    except (httpx.ConnectError, httpx.ConnectTimeout):
+        if not _ensure_ollama():
+            raise
+        r = httpx.post(
+            f"{LOCAL_URL}/api/chat",
+            json=payload,
+            timeout=httpx.Timeout(120, connect=3.0),
+        )
     r.raise_for_status()
     _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
     content = (r.json().get("message") or {}).get("content") or ""
@@ -676,29 +726,39 @@ def _local_stream(messages: list[dict[str, Any]]):
     """Stream tokens from Ollama's native /api/chat so speech starts fast."""
     content, t = "", time.time()
     marked = False
-    with httpx.stream(
-        "POST",
-        f"{LOCAL_URL}/api/chat",
-        json=_local_payload(messages, stream=True),
-        timeout=httpx.Timeout(120, connect=2.0, read=60),
-    ) as r:
-        r.raise_for_status()
-        for line in r.iter_lines():
-            if not line.strip():
+    payload = _local_payload(messages, stream=True)
+    for attempt in range(2):
+        try:
+            with httpx.stream(
+                "POST",
+                f"{LOCAL_URL}/api/chat",
+                json=payload,
+                timeout=httpx.Timeout(120, connect=2.0, read=60),
+            ) as r:
+                r.raise_for_status()
+                for line in r.iter_lines():
+                    if not line.strip():
+                        continue
+                    try:
+                        chunk = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    delta = (chunk.get("message") or {}).get("content") or ""
+                    if delta:
+                        if not marked:
+                            _BRAIN.update(
+                                model=LOCAL_MODEL, ms=int((time.time() - t) * 1000)
+                            )
+                            marked = True
+                        content += delta
+                        yield delta
+                    if chunk.get("done"):
+                        break
+            break
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            if attempt == 0 and not content and _ensure_ollama():
                 continue
-            try:
-                chunk = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            delta = (chunk.get("message") or {}).get("content") or ""
-            if delta:
-                if not marked:
-                    _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
-                    marked = True
-                content += delta
-                yield delta
-            if chunk.get("done"):
-                break
+            raise
     if not marked:
         _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
     return {"role": "assistant", "content": content}
@@ -2302,7 +2362,24 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
             logger.warning("Ultron stream failed: %s", exc)
             if req.events:
                 yield event_frame({"type": "error"})
-            yield " Sorry, something went wrong there."
+            if req.local_only and isinstance(
+                exc, (httpx.ConnectError, httpx.ConnectTimeout)
+            ):
+                yield (
+                    " Ollama isn't running locally. Start Ollama "
+                    "(or run 'ollama serve') to use Local only mode."
+                )
+            elif (
+                req.local_only
+                and isinstance(exc, httpx.HTTPStatusError)
+                and exc.response.status_code == 404
+            ):
+                yield (
+                    f" Local model '{LOCAL_MODEL}' isn't installed in Ollama. "
+                    f"Run 'ollama pull {LOCAL_MODEL}'."
+                )
+            else:
+                yield " Sorry, something went wrong there."
         finally:
             assistant_tools.remember_said(said)
 

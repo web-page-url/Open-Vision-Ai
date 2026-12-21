@@ -39,7 +39,6 @@ def create_security_middleware() -> Any:
 
             response = await call_next(request)
             response.headers["X-Content-Type-Options"] = "nosniff"
-            response.headers["X-Frame-Options"] = "DENY"
             response.headers["X-XSS-Protection"] = "1; mode=block"
             response.headers["Strict-Transport-Security"] = (
                 "max-age=31536000; includeSubDomains"
@@ -50,12 +49,27 @@ def create_security_middleware() -> Any:
             response.headers["Permissions-Policy"] = (
                 "camera=(), microphone=(self), geolocation=()"
             )
-            # media-src blob: lets the UI play synthesized speech, which arrives
-            # as a blob URL; default-src alone refused it.
-            response.headers["Content-Security-Policy"] = (
-                "default-src 'self' 'unsafe-inline' 'unsafe-eval'; "
-                "media-src 'self' blob:"
-            )
+            # Embedded 3D Sentinel & Vision Tracker frames load inside the local
+            # HUD iframe (localhost <-> 127.0.0.1) and fetch Three.js/MediaPipe
+            # modules from jsDelivr.
+            if request.url.path.startswith(("/sentinel/", "/vision-tracker/")):
+                response.headers["Content-Security-Policy"] = (
+                    "default-src 'self' 'unsafe-inline' 'unsafe-eval' "
+                    "https://cdn.jsdelivr.net; "
+                    "connect-src 'self' https://cdn.jsdelivr.net; "
+                    "img-src 'self' data: blob:; "
+                    "media-src 'self' blob:; "
+                    "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*"
+                )
+            else:
+                response.headers["X-Frame-Options"] = "DENY"
+                # media-src blob: lets the UI play synthesized speech, which
+                # arrives as a blob URL; frame-src allows local Sentinel iframe.
+                response.headers["Content-Security-Policy"] = (
+                    "default-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+                    "media-src 'self' blob:; "
+                    "frame-src 'self' http://127.0.0.1:* http://localhost:*"
+                )
             return response
 
     return SecurityHeadersMiddleware
@@ -70,6 +84,8 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Permissions-Policy": "camera=(), microphone=(self), geolocation=()",
     "Content-Security-Policy": (
-        "default-src 'self' 'unsafe-inline' 'unsafe-eval'; media-src 'self' blob:"
+        "default-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+        "media-src 'self' blob:; "
+        "frame-src 'self' http://127.0.0.1:* http://localhost:*"
     ),
 }

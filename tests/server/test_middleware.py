@@ -138,3 +138,26 @@ class TestSpeechHeaders:
         policy = SECURITY_HEADERS["Permissions-Policy"]
         assert "camera=()" in policy
         assert "geolocation=()" in policy
+
+    def test_sentinel_frame_allows_local_embed_and_cdn(self):
+        import pytest
+
+        fastapi = pytest.importorskip("fastapi")
+        from fastapi.testclient import TestClient
+
+        app = fastapi.FastAPI()
+        middleware_cls = create_security_middleware()
+        assert middleware_cls is not None
+        app.add_middleware(middleware_cls)
+
+        @app.get("/sentinel/index.html")
+        def sentinel_page() -> str:
+            return "<html></html>"
+
+        client = TestClient(app)
+        resp = client.get("/sentinel/index.html")
+        assert resp.status_code == 200
+        assert "X-Frame-Options" not in resp.headers
+        csp = resp.headers["Content-Security-Policy"]
+        assert "https://cdn.jsdelivr.net" in csp
+        assert "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*" in csp

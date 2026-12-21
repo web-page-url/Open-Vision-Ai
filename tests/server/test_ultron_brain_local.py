@@ -353,3 +353,34 @@ def test_chat_fallback_respects_omniroute_cooldown_and_resets(
     }
     assert seen_urls == [f"{b.OMNIROUTE}/v1/chat/completions"]
     assert b._OMNIROUTE_DOWN_UNTIL == 0.0
+
+
+def test_local_stream_auto_starts_ollama_and_retries_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+    started: list[bool] = []
+
+    class _FakeResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_lines(self):
+            yield json.dumps({"message": {"content": "Recovered."}, "done": True})
+
+    @contextlib.contextmanager
+    def fake_stream(*_args: Any, **_kwargs: Any):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.ConnectError("refused")
+        yield _FakeResp()
+
+    monkeypatch.setattr(b.httpx, "stream", fake_stream)
+    monkeypatch.setattr(b, "_ensure_ollama", lambda: (started.append(True) or True))
+
+    chunks, msg = _exhaust(b._local_stream([{"role": "user", "content": "hi"}]))
+    assert started == [True]
+    assert attempts == 2
+    assert chunks == ["Recovered."]
+    assert msg == {"role": "assistant", "content": "Recovered."}

@@ -3217,7 +3217,7 @@ const CSS = `
 .jv-roster-prev{flex:none;width:30px;height:30px}
 .jv-hidden{display:none!important}
 .jv-council-active .jv-humanoid{opacity:.25;transition:opacity .4s}
-.jv-council-stage{display:flex;flex-direction:column;gap:12px;width:100%;max-height:calc(100vh - 190px);overflow-y:auto;padding:4px 0}
+.jv-council-stage{display:flex;flex-direction:column;gap:12px;flex:1;min-width:0;margin-left:calc(min(340px,27vw) + 16px);margin-right:calc(min(320px,26vw) + 16px);max-height:calc(100vh - 190px);overflow-y:auto;padding:4px 0;position:relative;z-index:2}
 .jv-council-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);backdrop-filter:blur(6px)}
 .jv-council-bar>div{display:flex;align-items:center;gap:10px;min-width:0}
 .jv-council-topic{font-size:13px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -3254,6 +3254,7 @@ const CSS = `
   .jv-stage{flex-direction:column;padding:0 16px;gap:8px}
   .jv-right{display:none}
   .jv-log{position:static;order:2;width:100%;max-height:28vh}
+  .jv-council-stage{margin-left:0;margin-right:0;width:100%}
   .jv-core{width:min(70vw,46vh)}
   .jv-clock{display:none}
 }
