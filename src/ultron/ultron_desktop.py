@@ -1321,7 +1321,39 @@ class Widget:
                     self.tick if state in self.ACTIVE else self.tick // 2
                 )  # calm states turn slowly
                 self.canvas.itemconfigure(self.img, image=frames[i % len(frames)])
+            speaking = state == "speaking" or bool(
+                getattr(getattr(self.app, "mouth", None), "speaking", False)
+            )
+            self._speaking_ring(speaking, p.accent_hex)
+        else:
+            self._speaking_ring(False, p.accent_hex)
         self.root.after(70, self._frame)
+
+    def _speaking_ring(self, speaking: bool, accent: str) -> None:
+        """Draw pulsing concentric voice rings behind the orb while speaking."""
+        prev = getattr(self, "_speak_ring_ids", [])
+        for cid in prev:
+            self.canvas.delete(cid)
+        self._speak_ring_ids = []
+        if not speaking:
+            return
+        cx, cy = self.WIN_W / 2, self.SIZE / 2
+        min_r = self.SIZE * 0.34
+        max_r = min(self.WIN_W, self.SIZE) / 2 - 2
+        span = max(2.0, max_r - min_r)
+        for offset in (0.0, 0.5):
+            ph = ((self.tick % 14) / 14.0 + offset) % 1.0
+            r = min_r + span * ph
+            cid = self.canvas.create_oval(
+                cx - r,
+                cy - r,
+                cx + r,
+                cy + r,
+                outline=accent,
+                width=2 if ph < 0.55 else 1,
+            )
+            self.canvas.tag_lower(cid, self.img)
+            self._speak_ring_ids.append(cid)
 
     def run(self):
         self.root.mainloop()

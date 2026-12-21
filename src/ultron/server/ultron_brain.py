@@ -631,13 +631,28 @@ _OMNIROUTE_DOWN_UNTIL = 0.0
 
 
 def _local_payload(messages: list[dict[str, Any]], *, stream: bool) -> dict[str, Any]:
+    # Small local models (e.g. qwen3.5:2b) echo trailing `role: system` messages
+    # placed after the final user turn. Fold all system context into one leading
+    # system message so the chat always ends on the user's message.
+    sys_parts: list[str] = []
+    chat_msgs: list[dict[str, str]] = []
+    for m in messages:
+        role = m.get("role")
+        if role == "tool":
+            continue
+        content = m.get("content") or ""
+        if role == "system":
+            if content:
+                sys_parts.append(content)
+        else:
+            chat_msgs.append({"role": role, "content": content})
+    merged: list[dict[str, str]] = []
+    if sys_parts:
+        merged.append({"role": "system", "content": "\n\n".join(sys_parts)})
+    merged.extend(chat_msgs)
     return {
         "model": LOCAL_MODEL,
-        "messages": [
-            {"role": m["role"], "content": m.get("content") or ""}
-            for m in messages
-            if m.get("role") != "tool"
-        ],
+        "messages": merged,
         "stream": stream,
         # Qwen3.5 spends 20-30s thinking silently on CPU unless think=False;
         # native /api/chat also honors num_ctx and num_predict.
@@ -2001,21 +2016,24 @@ def _reply_events_raw(
         )
     # Small models drift back to old requests in the history (re-click Reels, finish
     # an earlier GitHub task) or claim an action without a tool. Restate the one to
-    # do now, last, where they pay most attention.
-    convo.append(
-        {
-            "role": "system",
-            "content": f"The user's request now: \u201c{last}\u201d. Do only this. Earlier "
-            "turns are finished: never redo or continue them. If it means acting on the PC "
-            "or a page, use your tools now ("
-            + (
-                "the page is listed above: act on it by number"
-                if live and "page open in the user's" in live
-                else "desktop_elements first to see the screen"
-            )
-            + "); never say it's done without a tool doing it.",
-        }
-    )
+    # do now, last, where they pay most attention — only when tools are available
+    # (local-only Ollama chat has no tool schema and small models like qwen3.5:2b
+    # echo a trailing system reminder verbatim).
+    if not local_only:
+        convo.append(
+            {
+                "role": "system",
+                "content": f"The user's request now: \u201c{last}\u201d. Do only this. Earlier "
+                "turns are finished: never redo or continue them. If it means acting on the PC "
+                "or a page, use your tools now ("
+                + (
+                    "the page is listed above: act on it by number"
+                    if live and "page open in the user's" in live
+                    else "desktop_elements first to see the screen"
+                )
+                + "); never say it's done without a tool doing it.",
+            }
+        )
     nudged = shown = checked = False
     rounds = 0
     # Repeat guard + checked "done" (from Open Skydive): PC actions whose result said

@@ -64,6 +64,7 @@ type PersonaMeta = {
   browser_voice_hints: string[];
   kokoro_voice: string;
   fx_amount: number;
+  sapi_gender?: string;
   wake_words: string[];
   wake_pattern: string;
   greeting: string;
@@ -102,6 +103,7 @@ const DEFAULT_PERSONA: PersonaMeta = {
   browser_voice_hints: ['Christopher', 'Ryan', 'Thomas', 'George', 'en-GB'],
   kokoro_voice: 'bm_george',
   fx_amount: 1.0,
+  sapi_gender: 'male',
   wake_words: ['Ultron', 'Hey Ultron'],
   wake_pattern: 'ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultr[oó]n',
   greeting: 'Ultron online.',
@@ -540,6 +542,9 @@ export function UltronPage() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const coreRef = useRef<HTMLButtonElement>(null);
+  const eqBarsRef = useRef<(HTMLSpanElement | null)[]>([]);
+  const sentinelLvlRef = useRef({ at: 0, active: false });
   const logRef = useRef<HTMLDivElement>(null);
   const phaseRef = useRef<Phase>('idle');
   const levelRef = useRef(0);
@@ -747,10 +752,14 @@ export function UltronPage() {
   const humanoidOrigin = onPhone() ? '' : `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
   const pushSentinelPalette = useCallback(() => {
     const p = personaRef.current;
+    const isFemale =
+      (p.sapi_gender || '').toLowerCase() === 'female' ||
+      ['friday', 'edith', 'jocasta', 'karen'].includes(p.id);
     humanoidRef.current?.contentWindow?.postMessage(
       {
         palette: { ...p.sentinel_palette, name: p.name },
         motion: p.sentinel_motion ?? undefined,
+        gender: isFemale ? 'female' : 'male',
       },
       '*',
     );
@@ -1764,6 +1773,41 @@ export function UltronPage() {
       levelRef.current += (Math.min(target, 1) - levelRef.current) * 0.25;
       const lvl = levelRef.current;
 
+      if (lookRef.current === 'humanoid') {
+        const liveAudio = p === 'speaking' || p === 'listening';
+        const sl = sentinelLvlRef.current;
+        if (liveAudio && t - sl.at >= 33) {
+          sl.at = t;
+          sl.active = true;
+          humanoidRef.current?.contentWindow?.postMessage(
+            { state: p, level: Number(lvl.toFixed(3)) },
+            '*',
+          );
+        } else if (!liveAudio && sl.active) {
+          sl.active = false;
+          sl.at = t;
+          humanoidRef.current?.contentWindow?.postMessage({ state: p, level: 0 }, '*');
+        }
+      } else if (coreRef.current) {
+        coreRef.current.style.setProperty('--jv-lvl', lvl.toFixed(3));
+        coreRef.current.style.setProperty('--jv-ring-scale', (1 + lvl * 0.045).toFixed(4));
+      }
+
+      const bars = eqBarsRef.current;
+      if (bars.length) {
+        const activeEq = p === 'speaking' || p === 'listening';
+        const half = (bars.length - 1) / 2;
+        for (let i = 0; i < bars.length; i++) {
+          const el = bars[i];
+          if (!el) continue;
+          const dist = Math.abs(i - half) / (half || 1);
+          const env = 1 - dist * 0.62;
+          const wave = 0.55 + 0.45 * Math.sin(t / 75 + i * 0.72) * Math.cos(t / 130 - i * 0.35);
+          const sy = activeEq ? Math.max(0.14, Math.min(1, 0.14 + lvl * 0.95 * env * wave)) : 0.12;
+          el.style.transform = `scaleY(${sy.toFixed(3)})`;
+        }
+      }
+
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const size = canvas.clientWidth;
       if (canvas.width !== Math.round(size * dpr)) {
@@ -2107,7 +2151,7 @@ export function UltronPage() {
         )}
 
         <div className={`jv-core-wrap ${councilView ? 'jv-hidden' : ''}`}>
-          <button className="jv-core" onClick={onCore} aria-label={phase === 'idle' ? 'Start listening' : phase === 'listening' ? 'Stop listening' : 'Interrupt'}>
+          <button ref={coreRef} className="jv-core" onClick={onCore} aria-label={phase === 'idle' ? 'Start listening' : phase === 'listening' ? 'Stop listening' : 'Interrupt'}>
             <svg viewBox="0 0 400 400" className="jv-rings" aria-hidden>
               <g className="r1"><circle cx="200" cy="200" r="192" strokeWidth="9" strokeDasharray="1.4 5.3" opacity=".55" /></g>
               <g className="r1"><circle cx="200" cy="200" r="192" strokeWidth="16" strokeDasharray="2.5 98" /></g>
@@ -2121,6 +2165,11 @@ export function UltronPage() {
             {/* remounted when the orb style changes: a canvas keeps its first context type */}
             <canvas key={settings.orb} ref={canvasRef} className="jv-canvas" />
           </button>
+          <div className={`jv-eq ${phase === 'speaking' || phase === 'listening' ? 'on' : ''}`} aria-hidden>
+            {Array.from({ length: 16 }, (_, i) => (
+              <span key={i} ref={(el) => { eqBarsRef.current[i] = el; }} />
+            ))}
+          </div>
           <div className="jv-status" role="status">
             <span className="jv-dot" />
             {statusText}
@@ -3014,7 +3063,10 @@ const CSS = `
 .jv-sev-info{color:#8fb9c9}
 .jv-core-wrap{display:flex;flex-direction:column;align-items:center;gap:14px}
 .jv-core{position:relative;width:min(56vh,46vw,520px);aspect-ratio:1;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
-.jv-rings{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--acc);overflow:visible;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--acc) 55%,transparent))}
+.jv-rings{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--acc);overflow:visible;transform:scale(var(--jv-ring-scale,1));filter:drop-shadow(0 0 calc(6px + var(--jv-lvl,0) * 14px) color-mix(in srgb,var(--acc) 60%,transparent));will-change:transform}
+.jv-eq{display:flex;align-items:center;justify-content:center;gap:4px;height:26px;padding:4px 14px;border-radius:999px;border:1px solid transparent;background:transparent;opacity:.26;transition:opacity .25s ease,background .25s ease,border-color .25s ease;pointer-events:none}
+.jv-eq.on{opacity:1;background:rgba(4,2,4,.58);border-color:color-mix(in srgb,var(--acc) 35%,transparent);backdrop-filter:blur(6px);box-shadow:0 4px 18px rgba(0,0,0,.45)}
+.jv-eq span{width:3px;height:100%;border-radius:999px;background:var(--acc);box-shadow:0 0 8px color-mix(in srgb,var(--acc) 70%,transparent);transform:scaleY(.12);transform-origin:center;will-change:transform}
 .jv-rings g{transform-origin:200px 200px;will-change:transform}
 .jv-canvas{position:absolute;inset:0;width:100%;height:100%}
 .jv-humanoid{position:absolute;inset:0;z-index:0;pointer-events:none}
@@ -3041,6 +3093,7 @@ const CSS = `
 .jv-look-humanoid .jv-core{display:none}
 
 .jv-look-humanoid .jv-core-wrap{align-self:end;margin-bottom:6px}
+.jv-look-humanoid .jv-status{background:rgba(4,2,4,.58);border:1px solid color-mix(in srgb,var(--acc) 26%,transparent);padding:5px 14px;border-radius:999px;backdrop-filter:blur(6px)}
 
 .jv-look-humanoid{background:#030102;--panel:rgba(10,2,3,.28)}
 .jv-top,.jv-stage,.jv-bar{z-index:1}
@@ -3232,6 +3285,9 @@ const CSS = `
 .jv-council-state i{width:6px;height:6px;border-radius:50%;background:currentColor}
 .jv-council-state.on{color:var(--pcol,var(--acc));border-color:var(--pcol,var(--acc))}
 .jv-council-state.on i{animation:jv-blink .9s infinite}
+.jv-council-eq{display:inline-flex;align-items:center;gap:2px;height:11px}
+.jv-council-eq span{width:2px;height:100%;border-radius:999px;background:currentColor;transform:scaleY(.2);transform-origin:center;will-change:transform}
+.jv-council-caret{display:inline-block;width:6px;height:13px;margin-left:4px;vertical-align:-2px;border-radius:1px;background:var(--pcol,var(--acc));animation:jv-blink .8s steps(2) infinite}
 .jv-council-orb-wrap{position:relative;width:min(170px,100%);aspect-ratio:1;margin:0 auto}
 .jv-council-rings{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--pcol,var(--acc));animation:jv-rot 42s linear infinite}
 .jv-council-pane.speaking .jv-council-rings{animation-duration:10s;filter:drop-shadow(0 0 8px var(--pcol,var(--acc)))}
@@ -3259,7 +3315,8 @@ const CSS = `
   .jv-clock{display:none}
 }
 @media (prefers-reduced-motion:reduce){
-  .jv-rings g,.jv-dots,.jv-dot{animation:none!important}
+  .jv-rings g,.jv-dots,.jv-dot,.jv-council-caret{animation:none!important}
+  .jv-rings,.jv-eq span,.jv-council-eq span{transform:none!important}
   .jv-scrim,.jv-drawer{animation:none}
 }
 `;

@@ -44,3 +44,43 @@ def test_old_point_size_would_have_grown_twice():
     orb = _orb_size(192)
     old_points = max(10, round(orb * 0.16))
     assert old_points * 192 / 72 > 2 * -ultron_desktop.widget_label_font(orb)[1]
+
+
+def test_speaking_ring_draws_within_bounds_and_cleans_up():
+    created: list[tuple[float, float, float, float, str]] = []
+    deleted: list[int] = []
+    lowered: list[tuple[int, int]] = []
+
+    class _FakeCanvas:
+        def __init__(self):
+            self._next = 10
+
+        def create_oval(self, x0, y0, x1, y1, *, outline="", width=1):
+            self._next += 1
+            created.append((x0, y0, x1, y1, outline))
+            return self._next
+
+        def delete(self, cid):
+            deleted.append(cid)
+
+        def tag_lower(self, cid, below):
+            lowered.append((cid, below))
+
+    w = ultron_desktop.Widget.__new__(ultron_desktop.Widget)
+    w.SIZE = 96
+    w.WIN_W = round(96 * 1.65)
+    w.tick = 3
+    w.img = 1
+    w.canvas = _FakeCanvas()
+
+    w._speaking_ring(True, "#ffc247")
+    assert len(created) == 2
+    assert len(lowered) == 2
+    for x0, y0, x1, y1, outline in created:
+        assert outline == "#ffc247"
+        assert 0 <= x0 < x1 <= w.WIN_W
+        assert 0 <= y0 < y1 <= w.SIZE
+
+    w._speaking_ring(False, "#ffc247")
+    assert len(deleted) == 2
+    assert w._speak_ring_ids == []

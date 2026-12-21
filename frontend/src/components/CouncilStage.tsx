@@ -61,6 +61,43 @@ function CouncilOrb({
   return <canvas ref={ref} className="jv-council-canvas" />;
 }
 
+function CouncilEq({
+  active,
+  levelRef,
+}: {
+  active: boolean;
+  levelRef: React.MutableRefObject<number>;
+}) {
+  const barsRef = useRef<(HTMLSpanElement | null)[]>([]);
+
+  useEffect(() => {
+    if (!active) return;
+    let raf = 0;
+    const step = (t: number) => {
+      raf = requestAnimationFrame(step);
+      const lvl = Math.max(0.18, levelRef.current);
+      for (let i = 0; i < 5; i++) {
+        const el = barsRef.current[i];
+        if (!el) continue;
+        const env = 1 - Math.abs(i - 2) * 0.22;
+        const wave = 0.55 + 0.45 * Math.sin(t / 70 + i * 1.15);
+        const sy = Math.max(0.2, Math.min(1, 0.2 + lvl * 0.9 * env * wave));
+        el.style.transform = `scaleY(${sy.toFixed(3)})`;
+      }
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [active, levelRef]);
+
+  return (
+    <span className="jv-council-eq" aria-hidden>
+      {Array.from({ length: 5 }, (_, i) => (
+        <span key={i} ref={(el) => { barsRef.current[i] = el; }} />
+      ))}
+    </span>
+  );
+}
+
 export function CouncilStage({
   topic,
   members,
@@ -119,7 +156,7 @@ export function CouncilStage({
                   <small className="jv-council-role">{m.role_badge || 'AI'} · {m.name}</small>
                 </div>
                 <span className={`jv-council-state ${isSpeaking ? 'on' : ''}`}>
-                  <i />
+                  {isSpeaking ? <CouncilEq active={isSpeaking} levelRef={levelRef} /> : <i />}
                   {status}
                 </span>
               </header>
@@ -134,7 +171,10 @@ export function CouncilStage({
 
               <div className="jv-council-speech">
                 {texts[m.id] ? (
-                  <p>{texts[m.id]}</p>
+                  <p>
+                    {texts[m.id]}
+                    {streamingSpeakerId === m.id && <span className="jv-council-caret" aria-hidden />}
+                  </p>
                 ) : (
                   <p className="jv-hint">
                     {isThinking ? 'Formulating response…' : 'Awaiting turn…'}

@@ -76,6 +76,25 @@ def test_local_payload_disables_thinking_sets_cpu_bounds_and_strips_tools(
     assert b._int_env("ULTRON_NUM_CTX", 8192) == 8192
 
 
+def test_local_payload_merges_trailing_system_messages_before_user_turn() -> None:
+    messages = [
+        {"role": "system", "content": "Base persona."},
+        {"role": "user", "content": "Hi, how are you?"},
+        {"role": "system", "content": "Live data: 22C."},
+        {"role": "system", "content": "The user's request now: Hi."},
+    ]
+    payload = b._local_payload(messages, stream=True)
+    assert payload["messages"] == [
+        {
+            "role": "system",
+            "content": (
+                "Base persona.\n\nLive data: 22C.\n\nThe user's request now: Hi."
+            ),
+        },
+        {"role": "user", "content": "Hi, how are you?"},
+    ]
+
+
 def test_local_uses_ollama_api_chat_and_normalizes_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

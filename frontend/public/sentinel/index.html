@@ -119,7 +119,10 @@ const U = {
   uBreath: { value: 0 },
   uPx: { value: 1 },
   uCoreRest: { value: new THREE.Vector3(0, -0.12, 0.84) },
+  uNodeRest: { value: new THREE.Vector3(0, -2.35, 0.5) },
   uCore: { value: 0.5 },
+  uVoice: { value: 0 },
+  uFem: { value: 0 },
   hc0: { value: C.white }, hc1: { value: C.amber }, hc2: { value: C.orange }, hc3: { value: C.deep },
 };
 
@@ -139,28 +142,45 @@ uniform vec3 uPivot;
 uniform float uBreath;
 uniform float uPx;
 uniform vec3 uCoreRest;
+uniform vec3 uNodeRest;
 uniform float uCore;
+uniform float uVoice;
+uniform float uFem;
 uniform vec3 hc0, hc1, hc2, hc3;
 // how much of the head's rotation a point takes: all of it above the jaw, none on the chest, a blend on the neck
 float headW(float y) { return smoothstep(-1.4, -0.75, y); }
 vec3 deform(vec3 p) {
-  float w = headW(p.y);
-  vec3 r = uHeadRot * (p - uPivot) + uPivot;
-  vec3 q = mix(p, r, w);
-  float chest = 1.0 - smoothstep(-2.4, -1.45, p.y);
+  vec3 sp = p;
+  if (uFem > 0.001) {
+    // sleek feminine proportions: softer V-tapered jawline, slender neck, graceful narrower shoulders
+    float jawSlim = smoothstep(-0.10, -0.88, sp.y) * smoothstep(-1.12, -0.85, sp.y);
+    float neckSlim = smoothstep(-0.82, -1.18, sp.y) * smoothstep(-1.55, -1.22, sp.y);
+    float shSlim = 1.0 - smoothstep(-1.85, -1.32, sp.y);
+    sp.x *= 1.0 - uFem * (0.15 * jawSlim + 0.18 * neckSlim + 0.18 * shSlim);
+    sp.z *= 1.0 - uFem * (0.05 * jawSlim + 0.10 * neckSlim);
+  }
+  float w = headW(sp.y);
+  vec3 r = uHeadRot * (sp - uPivot) + uPivot;
+  vec3 q = mix(sp, r, w);
+  // lower jaw drops cleanly below the mouth line (-0.47) down to the chin (-0.98) when speaking
+  float lowerJaw = smoothstep(0.18, 0.45, sp.z) * (1.0 - smoothstep(0.24, 0.46, abs(sp.x)))
+                 * smoothstep(-1.02, -0.88, sp.y) * (1.0 - smoothstep(-0.56, -0.44, sp.y));
+  q.y -= uVoice * lowerJaw * 0.055;
+  q.z += uVoice * lowerJaw * 0.015;
+  float chest = 1.0 - smoothstep(-2.4, -1.45, sp.y);
   q += vec3(0.0, 0.022, 0.018) * uBreath * chest;
   q.x *= 1.0 + 0.006 * uBreath * chest;
   return q;
 }
 vec3 deformN(vec3 p, vec3 n) { return normalize(mix(n, uHeadRot * n, headW(p.y))); }
-// the speech core as heat: an irregular, slowly boiling blob in the mid-face (0 far away, above 1 white-hot)
+// chest arc-reactor heat map: keeps the face clean for the cybernetic eyes and mouth while the sternum flares with speech
 float coreHeat(vec3 p) {
-  vec2 d = (p.xy - uCoreRest.xy) * vec2(0.78, 1.0);
-  float n = fbm2(p.xy * 3.4 + vec2(0.0, -uTime * 0.4)) - 0.47;
-  float r = length(d) * (1.0 + 1.1 * n);
-  float front = smoothstep(0.15, 0.55, p.z) * smoothstep(-1.0, -0.7, p.y);
-  float g = exp(-r * r / 0.05) * front;
-  return 1.35 * (1.0 - exp(-uCore * g * 0.95));                  // saturates: loud speech goes white-hot without swelling
+  vec2 d = (p.xy - uNodeRest.xy) * vec2(0.85, 0.95);
+  float n = fbm2(p.xy * 3.0 + vec2(0.0, -uTime * 0.45)) - 0.47;
+  float r = length(d) * (1.0 + 0.85 * n);
+  float front = smoothstep(0.05, 0.42, p.z) * (1.0 - smoothstep(-1.75, -1.35, p.y));
+  float g = exp(-r * r / 0.14) * front;
+  return 1.35 * (1.0 - exp(-uCore * g * 0.95));
 }
 // deep crimson -> orange -> amber -> white-hot
 vec3 heatRamp(float h) {
@@ -314,6 +334,13 @@ void main() {
   vec3 col = mix(cDeep, cBright, 0.4 + 0.6 * rim);
   float h = coreHeat(p);
   col = mix(col, heatRamp(h), clamp(h * 1.5, 0.0, 1.0));
+  // subtly recess dot brightness inside the eye and mouth cavities so the cybernetic visor & vocalizer pop cleanly
+  float frontFace = smoothstep(0.35, 0.62, p.z);
+  vec2 eCav = vec2(abs(p.x) - 0.235, p.y - 0.10 - (abs(p.x) - 0.235) * 0.22) / vec2(0.135, 0.062);
+  float eyeRecess = exp(-dot(eCav, eCav) * 1.6) * frontFace;
+  vec2 mCav = vec2(p.x / 0.25, (p.y + 0.47) / (0.045 + 0.075 * uVoice));
+  float mouthRecess = exp(-dot(mCav, mCav) * 1.8) * frontFace;
+  float faceMask = 1.0 - 0.65 * max(eyeRecess, mouthRecess);
   float rb = 1.0 + uRippleBright * pow(max(0.0, sin(dc * 10.0 - uRipplePhase)), 6.0) * exp(-dc * 1.2) * faceZone;
   float body = mix(0.9, 1.0, smoothstep(-1.6, -1.0, p.y)) * mix(0.35, 1.0, smoothstep(-4.0, -3.0, p.y));
   float chest = mix(1.0, mix(0.55, 1.0, smoothstep(0.08, 0.95, abs(p.x))), 1.0 - smoothstep(-2.1, -1.55, p.y));   // soft toward the sternum
@@ -321,7 +348,7 @@ void main() {
   float torsoLift = mix(mix(3.0, 2.0, smoothstep(-1.4, -1.1, p.y)), 0.8, smoothstep(-1.0, -0.88, p.y));   // body lifted, the head as it was   // the chest lines glow as strongly as the head
   float isTorso = 1.0 - smoothstep(-1.25, -1.05, p.y);              // below the jaw the lines face us lit, the outline only a little brighter
   float top = 1.0 - 0.8 * isTorso * smoothstep(0.55, 0.85, aNormal.y);   // the tops of the shoulders, seen from just above
-  vCol = col * top * mix(edge, smoothstep(0.0, 0.12, facing), isTorso) * mix(0.65 + 1.4 * rim, 1.3 + 1.8 * rim, isTorso) * rb * body * chest * torsoLift * tw * uLine * (1.0 + h * 0.9) * (1.0 + 0.7 * uWave * glow * abs(wf));
+  vCol = col * faceMask * top * mix(edge, smoothstep(0.0, 0.12, facing), isTorso) * mix(0.65 + 1.4 * rim, 1.3 + 1.8 * rim, isTorso) * rb * body * chest * torsoLift * tw * uLine * (1.0 + h * 0.9) * (1.0 + 0.5 * uWave * glow * abs(wf));
   gl_PointSize = uPx * (1.0 + aSeed.y * 0.45) * (6.5 / -mv.z);
   gl_Position = projectionMatrix * mv;
 }`,
@@ -433,13 +460,8 @@ function lineDist(p, r) {
     const dz = p.z - BC.head;
     return [Math.abs(u - Math.round(u)) / CONTOUR.D, Math.atan2(p.x, dz) * Math.hypot(p.x, dz)];
   }
-  // below the jaw: field lines run down the neck and fan out over the shoulders (denser toward the outline),
-  // and each side of the chest carries its own nested arches
+  // below the jaw: sleek vertical field lines run down the neck and fan out over the shoulders and chest
   const ax = Math.abs(p.x), W = catmull(BODY.Y, BODY.W, p.y);
-  if (p.y < -1.9) {
-    const dx = ax - 1.02, dy = p.y + 2.98, ad = dy > 0 ? Math.hypot(dx, dy * 1.22) : Math.abs(dx);   // measured off the reference
-    if (ad < 1.16 && ax / W < 0.86) { const u = ad * 9; return [Math.abs(u - Math.round(u)) / 9, dy > 0 ? Math.atan2(dy, dx) * ad : p.y]; }
-  }
   const sN = Math.min(1, ax / W), t = sN ** 1.35 * 16, dt = 1.35 * Math.max(sN, 0.08) ** 0.35 * 16;
   return [Math.abs(t - Math.round(t)) / dt * W, p.y];
 }
@@ -619,17 +641,18 @@ function buildSynapses() {
   const c = surf(CORE2.x, CORE2.y, 0); if (c) coreRest = c.p;
   const nd = surf(NODE2.x, NODE2.y, 0); if (nd) nodeRest = nd.p;
   U.uCoreRest.value.copy(coreRest);
+  U.uNodeRest.value.copy(nodeRest);
 
-  // face: branches radiate from the core across the mid-face
-  // lifted a varying hair off the skin, so the branches read as a 3D tangle rather than a decal
-  const faceSurf = (x, y) => { const s = surf(x, y, 0.008 + 0.028 * rnd()); return s && s.n.z > 0.3 ? s.p : null; };
+  // face: subtle neural filigree radiating outward toward the temples and cheekbones, leaving eyes & mouth clean
+  const faceSurf = (x, y) => { const s = surf(x, y, 0.008 + 0.02 * rnd()); return s && s.n.z > 0.3 ? s.p : null; };
   const roots = [];
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2 + gauss() * 0.12;
-    roots.push({ x: CORE2.x + gauss() * 0.02, y: CORE2.y + gauss() * 0.02, a, len: 0.38 + rnd() * 0.42 * (0.6 + 0.4 * Math.abs(Math.cos(a))) });
+  for (let i = 0; i < 18; i++) {
+    const side = i % 2 === 0 ? 1 : -1;
+    const baseA = side > 0 ? (-0.75 + (i / 18) * 1.5) : (Math.PI - 0.75 + (i / 18) * 1.5);
+    roots.push({ x: side * (0.36 + rnd() * 0.08), y: -0.18 + (rnd() - 0.5) * 0.52, a: baseA + gauss() * 0.16, len: 0.22 + rnd() * 0.28 });
   }
-  const face = growNetwork(roots, { surf: faceSurf, step: 0.013, jitter: 0.42, pull: 0.16, branch: 0.11, maxDepth: 4,
-    stop: (x, y) => y < -0.95 || y > 0.55 });
+  const face = growNetwork(roots, { surf: faceSurf, step: 0.013, jitter: 0.38, pull: 0.16, branch: 0.09, maxDepth: 3,
+    stop: (x, y) => y < -0.95 || y > 0.55 || (Math.abs(x) < 0.34 && y > -0.62 && y < 0.24) });
   faceSyn.obj = new THREE.LineSegments(face.g, faceSyn.mat);
   faceSyn.mat.uniforms.uMaxDist.value = face.maxD;
 
@@ -686,8 +709,323 @@ void main() {
   return mesh;
 }
 const CORE_STOPS = [C.white, C.amber, C.orange, C.crimson];
-const coreHaze = glowSprite(1.25, CORE_STOPS, 1.3);
-const nodeGlow = glowSprite(0.42, [C.white, C.gold, C.orange, C.crimson], 0.8);
+const coreHaze = glowSprite(1.35, CORE_STOPS, 1.15);
+const nodeGlow = glowSprite(0.55, [C.white, C.gold, C.orange, C.crimson], 0.8);
+
+// ------------------------------------------------------------------------------------------------ cybernetic face (eyes + vocalizer mouth)
+const FACE = {
+  uBlink: { value: 0 },
+  uGaze: { value: new THREE.Vector2(0, 0) },
+  uEyeFocus: { value: 0 },
+  uEyeGlow: { value: 1.0 },
+  uBands: RIP.uBands,
+  cEye: { value: C.amber },
+  cHot: { value: C.white },
+  cAccent: { value: C.bright },
+};
+const cyberFaceMat = new THREE.ShaderMaterial({
+  uniforms: { ...U, ...FACE },
+  vertexShader: GLSL_BODY + /* glsl */`
+varying vec2 vFace;
+varying float vFront;
+void main() {
+  vFace = position.xy;
+  vec3 n = normalize(normalMatrix * deformN(position, normal));
+  vec4 mv = modelViewMatrix * vec4(deform(position), 1.0);
+  vFront = smoothstep(0.05, 0.45, dot(n, normalize(-mv.xyz)));
+  gl_Position = projectionMatrix * mv;
+}`,
+  fragmentShader: /* glsl */`
+uniform float uTime, uVoice, uBlink, uEyeFocus, uEyeGlow, uFem;
+uniform vec2 uGaze;
+uniform vec4 uBands;
+uniform vec3 cEye, cHot, cAccent;
+varying vec2 vFace;
+varying float vFront;
+
+void main() {
+  vec2 p = vFace;
+  vec3 col = vec3(0.0);
+
+  // --- 1. Cybernetic Visor Eyes (y ≈ +0.10, x ≈ ±0.235) ---
+  float side = p.x < 0.0 ? -1.0 : 1.0;
+  float ax = abs(p.x);
+  vec2 ep = vec2(ax - 0.235, p.y - 0.10);
+  // subtle tactical slant (male) -> sleek lifted cat-eye slant (female)
+  ep.y -= ep.x * mix(0.22, 0.30, uFem);
+  float rx = mix(0.118, 0.124, uFem);
+  float openEye = max(0.06, 1.0 - 0.94 * uBlink) * (1.0 - 0.18 * uEyeFocus);
+  float ry = mix(0.038, 0.046, uFem) * openEye;
+  float nx = ep.x / rx;
+  float inX = step(abs(nx), 1.0);
+  float arch = max(0.0, 1.0 - nx * nx);
+  float yTop = ry * pow(arch, mix(0.62, 0.56, uFem));
+  float yBot = -ry * mix(0.72, 0.68, uFem) * pow(arch, 0.85);
+  float eyeCore = inX * smoothstep(yBot - 0.008, yBot + 0.005, ep.y)
+                      * (1.0 - smoothstep(yTop - 0.005, yTop + 0.008, ep.y));
+  // feminine winged outer lash-flick at the outer corner of each eye
+  float wingX = (ep.x - rx * 0.72) / 0.065;
+  float wingY = ep.y - (0.012 + 0.022 * clamp(wingX, 0.0, 1.0));
+  float wing = uFem * smoothstep(0.0, 0.25, wingX) * smoothstep(1.15, 0.45, wingX)
+             * exp(-wingY * wingY / 0.000045) * openEye;
+
+  // crisp outer visor halo & subtle brow ridge highlight
+  float dyMid = ep.y - 0.5 * (yTop + yBot);
+  float halfH = max(0.004, 0.5 * (yTop - yBot));
+  float eDist = length(vec2(max(0.0, abs(ep.x) - rx * 0.85), max(0.0, abs(dyMid) - halfH)));
+  float eyeHalo = exp(-eDist * eDist / 0.00055) * (0.45 + 0.55 * openEye);
+
+  // unmirrored gaze iris inside each eye lens so both eyes track together
+  vec2 rawEp = vec2(p.x - side * 0.235, p.y - 0.10 - (ax - 0.235) * mix(0.22, 0.30, uFem));
+  vec2 gazeOff = rawEp - vec2(uGaze.x * 0.048, uGaze.y * 0.014);
+  float iris = exp(-dot(gazeOff * vec2(1.0, 1.8), gazeOff * vec2(1.0, 1.8)) / 0.0011) * eyeCore;
+
+  // subtle holographic upper brow accent line above each eye (gracefully arched for female)
+  float browY = ep.y - (mix(0.068, 0.078, uFem) + mix(0.012, 0.024, uFem) * pow(arch, 0.7));
+  float brow = exp(-browY * browY / 0.00004) * smoothstep(1.08, 0.82, abs(nx)) * mix(0.22, 0.34, uFem);
+
+  vec3 eyeCol = mix(cAccent, cEye, 0.55);
+  col += eyeCol * (eyeHalo * 0.75 + wing * 1.1) * uEyeGlow;
+  col += mix(cEye, cHot, 0.45 + 0.55 * iris) * eyeCore * (1.25 + 0.9 * iris) * uEyeGlow;
+  col += eyeCol * brow * (0.55 + 0.45 * uEyeGlow);
+
+  // --- 2. Ultron-Style Glowing Mouth & Segmented Vocalizer (y ≈ -0.47) ---
+  vec2 mp = vec2(p.x, p.y + 0.47);
+  mp.y += mix(0.022, -0.016, uFem) * (mp.x * mp.x / 0.052);
+  // graceful contoured upper lip with cupid's-bow dip for female personas
+  float cupid = uFem * 0.015 * exp(-mp.x * mp.x / 0.0042) * smoothstep(-0.01, 0.02, mp.y);
+  float mRx = mix(0.205, 0.165, uFem) + 0.036 * uVoice;
+  float mNx = mp.x / mRx;
+  float mArch = max(0.0, 1.0 - mNx * mNx);
+  float mOpen = mix(0.007, 0.018, uFem) + mix(0.082, 0.072, uFem) * pow(uVoice, 0.82);
+  float mHalf = max(0.004, mOpen * pow(mArch, 0.55) - cupid);
+  float mInX = smoothstep(1.04, 0.92, abs(mNx));
+  float mCavity = mInX * (1.0 - smoothstep(mHalf - 0.006, mHalf + 0.006, abs(mp.y)));
+
+  // upper & lower luminous lip rim (fuller sculpted glow for female personas even at rest)
+  float rimDist = abs(abs(mp.y) - mHalf);
+  float mRim = mInX * exp(-rimDist * rimDist / mix(0.000045, 0.000095, uFem)) * (mix(0.28, 0.58, uFem) + 1.05 * uVoice);
+  float femLipFill = uFem * mCavity * (0.28 * (1.0 - uVoice));
+
+  // 7 vertical vocalizer grille bars pulsing with the 4 audio bands inside the open jaw
+  float barIdx = floor((mNx + 0.88) / 1.76 * 7.0);
+  float barFrac = fract((mNx + 0.88) / 1.76 * 7.0);
+  float barSlot = smoothstep(0.14, 0.24, barFrac) * (1.0 - smoothstep(0.76, 0.86, barFrac));
+  float centerWeight = 1.0 - abs(mNx) * 0.55;
+  float bandAmp = mix(uBands.x * 0.85 + uBands.y * 0.55, uBands.z * 0.8 + uBands.w * 0.7, abs(mNx));
+  float barWave = 0.45 + 0.55 * sin(uTime * 19.0 + barIdx * 1.45);
+  float barEnergy = clamp(uVoice * (0.55 + 0.95 * bandAmp) * centerWeight * (0.72 + 0.28 * barWave), 0.0, 1.4);
+  float barH = mHalf * (0.38 + 0.62 * clamp(barEnergy, 0.0, 1.0));
+  float bars = mCavity * barSlot * smoothstep(0.92, 0.80, abs(mNx))
+             * (1.0 - smoothstep(barH - 0.008, barH + 0.008, abs(mp.y)));
+
+  // soft inner mouth glow + outer vocal halo when speaking
+  float mHalo = exp(-dot(mp / vec2(mRx * 1.1, mOpen + 0.035), mp / vec2(mRx * 1.1, mOpen + 0.035)) * 1.4) * (uVoice * 0.45 + uFem * 0.14);
+  vec3 mouthCol = mix(cAccent, cEye, 0.5 + 0.35 * uVoice);
+  col += mouthCol * (mRim + mHalo + femLipFill);
+  col += mix(cEye, cHot, clamp(0.35 + 0.65 * barEnergy, 0.0, 1.0)) * bars * (0.9 + 0.95 * barEnergy);
+
+  // fade cleanly toward mesh edges so there is never a hard patch seam
+  float edgeFade = smoothstep(0.51, 0.43, abs(p.x)) * smoothstep(-0.73, -0.66, p.y) * smoothstep(0.33, 0.26, p.y);
+  col *= vFront * edgeFade;
+  if (max(col.r, max(col.g, col.b)) < 0.002) discard;
+  gl_FragColor = vec4(col, 1.0);
+}`,
+  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, side: THREE.DoubleSide,
+});
+let cyberFace = null;
+function buildCyberFace() {
+  if (cyberFace) { bust.remove(cyberFace); cyberFace.geometry.dispose(); cyberFace = null; }
+  const cols = 56, rows = 48, x0 = -0.52, x1 = 0.52, y0 = -0.74, y1 = 0.34;
+  const pos = [], nor = [], idx = [], grid = new Int32Array(cols * rows).fill(-1);
+  for (let r = 0; r < rows; r++) {
+    const y = y0 + (y1 - y0) * (r / (rows - 1));
+    for (let c = 0; c < cols; c++) {
+      const x = x0 + (x1 - x0) * (c / (cols - 1));
+      const s = surf(x, y, 0.024);
+      if (!s || s.n.z < 0.2) continue;
+      grid[r * cols + c] = pos.length / 3;
+      pos.push(s.p.x, s.p.y, s.p.z);
+      nor.push(s.n.x, s.n.y, s.n.z);
+    }
+  }
+  for (let r = 0; r < rows - 1; r++) for (let c = 0; c < cols - 1; c++) {
+    const a = grid[r * cols + c], b = grid[r * cols + c + 1], d = grid[(r + 1) * cols + c], e = grid[(r + 1) * cols + c + 1];
+    if (a >= 0 && b >= 0 && d >= 0) idx.push(a, b, d);
+    if (b >= 0 && e >= 0 && d >= 0) idx.push(b, e, d);
+  }
+  if (!idx.length) return;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setIndex(idx);
+  cyberFace = new THREE.Mesh(g, cyberFaceMat);
+  cyberFace.frustumCulled = false;
+  cyberFace.renderOrder = 3;
+  bust.add(cyberFace);
+}
+
+// ------------------------------------------------------------------------------------------------ holographic hair (female personas)
+const hairMat = new THREE.ShaderMaterial({
+  uniforms: { ...U, cDeep: { value: C.deep }, cBase: { value: C.bright }, cTip: { value: C.amber } },
+  vertexShader: GLSL_BODY + /* glsl */`
+uniform vec3 cDeep, cBase, cTip;
+attribute float aT;
+attribute float aPhase;
+varying vec3 vCol;
+varying float vAlpha;
+void main() {
+  vec3 p = position;
+  float tip = aT * aT;
+  float sway = sin(uTime * 0.75 + aPhase - aT * 2.6) * (0.014 + 0.012 * uVoice) * tip;
+  float lift = cos(uTime * 0.60 + aPhase * 1.3 - aT * 2.0) * 0.008 * tip;
+  p.x += sway;
+  p.z += lift;
+  vec3 q = deform(p);
+  float shimmer = 0.5 + 0.5 * sin(uTime * 1.6 + aPhase * 2.0 - aT * 4.5);
+  vec3 c = mix(cDeep, cBase, smoothstep(0.05, 0.75, aT));
+  vCol = mix(c, cTip, shimmer * 0.22 * smoothstep(0.25, 0.9, aT));
+  float rootFade = smoothstep(0.0, 0.08, aT);
+  float tipFade = 1.0 - smoothstep(0.78, 1.0, aT);
+  vAlpha = uFem * rootFade * tipFade * (0.08 + 0.11 * shimmer + 0.05 * uVoice);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(q, 1.0);
+}`,
+  fragmentShader: /* glsl */`
+varying vec3 vCol;
+varying float vAlpha;
+void main() {
+  if (vAlpha < 0.004) discard;
+  gl_FragColor = vec4(vCol * vAlpha, 1.0);
+}`,
+  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true,
+});
+const hairBeadMat = new THREE.ShaderMaterial({
+  uniforms: { ...U, cDeep: { value: C.deep }, cBase: { value: C.bright }, cTip: { value: C.amber } },
+  vertexShader: GLSL_BODY + /* glsl */`
+uniform vec3 cDeep, cBase, cTip;
+attribute float aT;
+attribute float aPhase;
+attribute float aSize;
+varying vec3 vCol;
+varying float vAlpha;
+void main() {
+  vec3 p = position;
+  float tip = aT * aT;
+  p.x += sin(uTime * 0.75 + aPhase - aT * 2.6) * (0.014 + 0.012 * uVoice) * tip;
+  p.z += cos(uTime * 0.60 + aPhase * 1.3 - aT * 2.0) * 0.008 * tip;
+  vec4 mv = modelViewMatrix * vec4(deform(p), 1.0);
+  float shimmer = 0.5 + 0.5 * sin(uTime * 1.8 + aPhase * 2.3 - aT * 5.0);
+  vec3 c = mix(cDeep, cBase, smoothstep(0.05, 0.8, aT));
+  vCol = mix(c, cTip, shimmer * 0.25);
+  vAlpha = uFem * smoothstep(0.0, 0.08, aT) * (1.0 - smoothstep(0.78, 1.0, aT)) * (0.09 + 0.13 * shimmer + 0.05 * uVoice);
+  gl_PointSize = uPx * (0.62 + aSize * 0.52) * (6.2 / -mv.z);
+  gl_Position = projectionMatrix * mv;
+}`,
+  fragmentShader: /* glsl */`
+varying vec3 vCol;
+varying float vAlpha;
+void main() {
+  if (vAlpha < 0.004) discard;
+  float a = 1.0 - smoothstep(0.0, 0.5, length(gl_PointCoord - 0.5));
+  gl_FragColor = vec4(vCol * a * sqrt(a) * vAlpha * 0.75, 1.0);
+}`,
+  transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true,
+});
+let hairObj = null;
+let hairBeads = null;
+function buildHair() {
+  if (hairObj) { bust.remove(hairObj); hairObj.geometry.dispose(); hairObj = null; }
+  if (hairBeads) { bust.remove(hairBeads); hairBeads.geometry.dispose(); hairBeads = null; }
+  const r = mulberry32(108);
+  const pos = [], aT = [], aPh = [];
+  const bPos = [], bT = [], bPh = [], bSz = [];
+  const addStrand = (pts, phase) => {
+    const n = pts.length;
+    for (let i = 0; i < n - 1; i++) {
+      const p0 = pts[i], p1 = pts[i + 1];
+      const t0 = i / (n - 1), t1 = (i + 1) / (n - 1);
+      pos.push(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2]);
+      aT.push(t0, t1);
+      aPh.push(phase, phase);
+      if (i % 2 === 0) {
+        bPos.push(p0[0], p0[1], p0[2]);
+        bT.push(t0);
+        bPh.push(phase + i * 0.2);
+        bSz.push(r());
+      }
+    }
+  };
+  // 1. Lush layered flowing hair curtain: voluminous crown, soft waves framing cheeks, cascading past shoulders
+  const strands = 300;
+  for (let i = 0; i < strands; i++) {
+    const side = i % 2 === 0 ? 1 : -1;
+    const layer = r();                           // 0 = inner cheek-framing, 1 = outer voluminous silhouette
+    const zBand = (r() - 0.5) * 1.25;            // front-to-back crown distribution
+    const frontBias = clamp((zBand + 0.62) / 1.25, 0, 1);
+    const lenY = -1.65 - r() * 0.85 - (1 - frontBias) * 0.28;  // long flowing waves past collarbone & shoulders
+    const phase = r() * Math.PI * 2;
+    const waveFreq = 2.4 + r() * 1.8;
+    const waveAmp = 0.065 + r() * 0.085;
+    const segs = 30;
+    const pts = [];
+    const partX = -0.16 + (r() - 0.5) * 0.16;    // glamorous off-center side part
+    const crownY = 1.04 + layer * 0.12 - Math.abs(zBand) * 0.14;
+    const spreadX = 0.78 + layer * 0.36 + (1 - frontBias) * 0.16;
+    for (let k = 0; k <= segs; k++) {
+      const t = k / segs;
+      const y = crownY + (lenY - crownY) * Math.pow(t, 1.15);
+      const arch = Math.pow(Math.sin(Math.min(1, t * 2.2) * Math.PI * 0.5), 0.74);
+      const flare = smooth(0.50, 1.0, t) * (0.30 + layer * 0.26);
+      const wave = Math.sin(t * Math.PI * waveFreq + phase) * waveAmp * smooth(0.18, 0.92, t);
+      const x = partX * (1 - smooth(0.0, 0.22, t)) + side * (spreadX * arch + flare) + wave;
+      const domeZ = (0.42 - Math.abs(zBand) * 0.85) * (1 - t * 0.52) + zBand * 0.34;
+      const z = domeZ + Math.cos(t * Math.PI * 1.7 + phase) * 0.065 * t - 0.12 * smooth(0.15, 0.55, t) * (1 - frontBias * 0.6);
+      pts.push([x, y, z]);
+    }
+    addStrand(pts, phase);
+  }
+  // 2. Soft side-swept holographic bangs draping across forehead cleanly above the eyes (y > 0.34)
+  for (let i = 0; i < 64; i++) {
+    const side = i < 44 ? 1 : -1;                // glamorous asymmetric sweep
+    const f = (i % 44) / 44;
+    const phase = r() * Math.PI * 2;
+    const segs = 16;
+    const pts = [];
+    const x0 = -0.20 + (r() - 0.5) * 0.12;
+    const y0 = 1.00 + r() * 0.07;
+    const x1 = side * (0.46 + f * 0.44);
+    const y1 = 0.32 + (1 - f) * 0.26 + (r() - 0.5) * 0.06;
+    for (let k = 0; k <= segs; k++) {
+      const t = k / segs;
+      const x = x0 + (x1 - x0) * Math.pow(t, 0.85);
+      const y = y0 + (y1 - y0) * Math.pow(t, 1.22) + Math.sin(t * Math.PI) * 0.075;
+      const s = surf(x, y, 0.065 + 0.035 * t);
+      const z = s ? s.p.z : 0.74 - Math.abs(x) * 0.35;
+      pts.push([x, y, z]);
+    }
+    addStrand(pts, phase);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aT', new THREE.Float32BufferAttribute(aT, 1));
+  g.setAttribute('aPhase', new THREE.Float32BufferAttribute(aPh, 1));
+  hairObj = new THREE.LineSegments(g, hairMat);
+  hairObj.frustumCulled = false;
+  hairObj.renderOrder = 3;
+  hairObj.visible = false;
+  bust.add(hairObj);
+
+  const bg = new THREE.BufferGeometry();
+  bg.setAttribute('position', new THREE.Float32BufferAttribute(bPos, 3));
+  bg.setAttribute('aT', new THREE.Float32BufferAttribute(bT, 1));
+  bg.setAttribute('aPhase', new THREE.Float32BufferAttribute(bPh, 1));
+  bg.setAttribute('aSize', new THREE.Float32BufferAttribute(bSz, 1));
+  hairBeads = new THREE.Points(bg, hairBeadMat);
+  hairBeads.frustumCulled = false;
+  hairBeads.renderOrder = 3;
+  hairBeads.visible = false;
+  bust.add(hairBeads);
+}
 
 // ------------------------------------------------------------------------------------------------ listening radar & plexus ring
 const ringMat = new THREE.ShaderMaterial({
@@ -1033,6 +1371,8 @@ function setBust(geometries) {
   buildContours();
   buildParticles();
   buildSynapses();
+  buildCyberFace();
+  buildHair();
 }
 
 // ------------------------------------------------------------------------------------------------ default bust: a real head scan, made featureless
@@ -1249,8 +1589,21 @@ function synthBands(l, m) {
   const t = clock.t;
   return [l * 0.95, l * (0.5 + 0.5 * m) * (0.8 + 0.2 * Math.sin(t * 13)), l * (0.2 + 0.6 * m) * (0.7 + 0.3 * Math.sin(t * 21 + 1)), l * 0.4 * m * (0.6 + 0.4 * Math.sin(t * 29 + 2))];
 }
+const live = { level: 0, at: 0 };
 function voice() {
-  if (st.state === 'speaking') { const c = cadence(); return { ...c, bands: synthBands(c.level, c.mid) }; }
+  const fresh = performance.now() - live.at < 350;
+  if (st.state === 'speaking') {
+    if (fresh) {
+      const l = live.level;
+      return { level: l, mid: l * 0.85, bands: synthBands(l, l * 0.85) };
+    }
+    const c = cadence();
+    return { ...c, bands: synthBands(c.level, c.mid) };
+  }
+  if (st.state === 'listening' && fresh) {
+    const l = live.level * 0.7;
+    return { level: l, mid: l * 0.6, bands: synthBands(l, l * 0.6) };
+  }
   return { level: 0, mid: 0, bands: [0, 0, 0, 0] };
 }
 
@@ -1279,6 +1632,11 @@ function setState(s, src = 'api') {
 }
 
 const fx = { fast: 0, slow: 0, lastOnset: 0, kick: 0, nodeKick: 0, ripple: 0, rippleBright: 0, phase: 0, core: 0.5, wave: 0, bands: [0, 0, 0, 0] };
+const eyes = { nextBlink: 2.2, blinkT: -1, gazeX: 0, gazeY: 0, nextGaze: 1.5, gxT: 0, gyT: 0, focus: 0 };
+const fem = { val: 0, target: 0 };
+function setGender(g) {
+  fem.target = String(g || '').toLowerCase() === 'female' ? 1 : 0;
+}
 const euler = new THREE.Euler(), m4 = new THREE.Matrix4();
 
 function update(dt) {
@@ -1362,33 +1720,77 @@ function update(dt) {
   fx.rippleBright += (rbT - fx.rippleBright) * (1 - Math.exp(-dt / 0.05));
   fx.phase += dt * (s === 'speaking' ? 5 + 16 * fx.fast : s === 'listening' ? 2.5 : 1.0);
   U.uCore.value = fx.core; RIP.uRipple.value = fx.ripple; RIP.uRippleBright.value = fx.rippleBright; RIP.uRipplePhase.value = fx.phase;
+  U.uVoice.value = s === 'speaking' ? clamp(fx.fast, 0, 1) : 0;
   // speaking: the rings inside the glow carry a four-band waveform
   for (let i = 0; i < 4; i++) { const b = v.bands[i] || 0; fx.bands[i] += (b - fx.bands[i]) * (b > fx.bands[i] ? att : rel); }
   fx.wave += ((s === 'speaking' ? Math.min(1, 0.3 + 1.2 * fx.fast) : 0) - fx.wave) * (1 - Math.exp(-dt / 0.12));
   RIP.uWave.value = fx.wave; RIP.uBands.value.fromArray(fx.bands);
   // listening: radar rings fade in round the head, and out again for anything else
   RADAR.on += ((s === 'listening' ? 1 : 0) - RADAR.on) * (1 - Math.exp(-dt / 0.35));
-  ringMat.uniforms.uOn.value = RADAR.on;
+  ringMat.uniforms.uOn.value = RADAR.on * (0.85 + 0.35 * v.level);
   radar.visible = RADAR.on > 0.004;
   radar.position.copy(deformPoint(RADAR.center)); radar.quaternion.copy(camera.quaternion);
-  radar.scale.setScalar(1 + 0.015 * Math.sin(t * 1.4) + 0.05 * (1 - RADAR.on));
+  radar.scale.setScalar(1 + 0.015 * Math.sin(t * 1.4) + 0.04 * v.level + 0.05 * (1 - RADAR.on));
 
   const fu = faceSyn.mat.uniforms, vu = veinSyn.mat.uniforms;
-  fu.uBase.value = { idle: 0.13, listening: 0.17, thinking: 0.22, speaking: 0.17 + 0.4 * fx.fast }[s];
-  fu.uFire.value = s === 'speaking' ? 0.4 * fx.fast + 0.25 * v.mid : s === 'thinking' ? 0.1 : 0;
-  vu.uBase.value = 0.06 + (s === 'thinking' ? 0.06 : 0);
-  vu.uShimmer.value = s === 'idle' ? 0.14 : 0.07;
-  vu.uFire.value = s === 'thinking' ? 0.22 : 0;
+  fu.uBase.value = { idle: 0.06, listening: 0.09, thinking: 0.12, speaking: 0.08 + 0.22 * fx.fast }[s];
+  fu.uFire.value = s === 'speaking' ? 0.24 * fx.fast + 0.16 * v.mid : s === 'thinking' ? 0.08 : 0;
+  vu.uBase.value = 0.08 + (s === 'thinking' ? 0.08 : s === 'speaking' ? 0.06 * fx.fast : 0);
+  vu.uShimmer.value = s === 'idle' ? 0.16 : 0.09;
+  vu.uFire.value = s === 'thinking' ? 0.24 : s === 'speaking' ? 0.18 * fx.fast : 0;
   partMat.uniforms.uEnergy.value = s === 'speaking' ? fx.fast : s === 'thinking' ? 0.3 : s === 'listening' ? 0.15 : 0;
 
-  // glow sprites follow the deformed core and node
-  const coreW = deformPoint(coreRest).add(new THREE.Vector3(0, 0, 0.05));
-  coreHaze.position.copy(coreW); coreHaze.quaternion.copy(camera.quaternion);
-  coreHaze.material.uniforms.uI.value = 0.03 + 0.09 * fx.core;
-  nodeGlow.position.copy(deformPoint(nodeRest)).add(new THREE.Vector3(0, 0, 0.04)); nodeGlow.quaternion.copy(camera.quaternion);
-  nodeGlow.material.uniforms.uI.value = 0.45 + 0.12 * U.uBreath.value + fx.nodeKick + (s === 'thinking' ? 0.3 : 0);
-  plexusRing.position.copy(nodeGlow.position); plexusRing.quaternion.copy(camera.quaternion);
-  plexusMat.uniforms.uOn.value = 0.45 + 0.8 * fx.nodeKick + (s === 'thinking' ? 0.35 : 0);
+  // cybernetic eyes: natural blink, subtle gaze tracking/scanning, and voice-synced intensity
+  if (t >= eyes.nextBlink && eyes.blinkT < 0) {
+    eyes.blinkT = 0;
+    const dbl = Math.random() < 0.16;
+    eyes.nextBlink = t + (dbl ? 0.32 : 2.6 + Math.random() * 3.8);
+  }
+  let blink = 0;
+  if (eyes.blinkT >= 0) {
+    eyes.blinkT += dt;
+    if (eyes.blinkT < 0.055) blink = eyes.blinkT / 0.055;
+    else if (eyes.blinkT < 0.16) blink = 1 - (eyes.blinkT - 0.055) / 0.105;
+    else eyes.blinkT = -1;
+  }
+  if (s === 'thinking') {
+    eyes.gxT = 0.72 * Math.sin(t * 2.1 * motion.speed);
+    eyes.gyT = 0.22 * Math.sin(t * 1.1);
+  } else if (s === 'listening') {
+    eyes.gxT = 0.12 * Math.sin(t * 0.7);
+    eyes.gyT = 0.08;
+  } else if (s === 'speaking') {
+    eyes.gxT = 0.06 * Math.sin(t * 0.9);
+    eyes.gyT = -0.04 * fx.slow;
+  } else {
+    if (t >= eyes.nextGaze) {
+      eyes.gxT = (Math.random() - 0.5) * 0.55;
+      eyes.gyT = (Math.random() - 0.5) * 0.26;
+      eyes.nextGaze = t + 1.8 + Math.random() * 2.8;
+    }
+  }
+  const gRate = 1 - Math.exp(-dt / 0.16);
+  eyes.gazeX += (eyes.gxT - eyes.gazeX) * gRate;
+  eyes.gazeY += (eyes.gyT - eyes.gazeY) * gRate;
+  const focusT = s === 'listening' ? 0.42 : s === 'speaking' ? 0.25 + 0.32 * fx.fast : s === 'thinking' ? 0.32 : 0;
+  eyes.focus += (focusT - eyes.focus) * (1 - Math.exp(-dt / 0.18));
+  FACE.uBlink.value = blink;
+  FACE.uGaze.value.set(eyes.gazeX, eyes.gazeY);
+  FACE.uEyeFocus.value = eyes.focus;
+  FACE.uEyeGlow.value = (s === 'speaking' ? 1.08 + 0.45 * fx.fast : s === 'listening' ? 1.05 + 0.25 * v.level : s === 'thinking' ? 0.98 : 0.85 + 0.08 * U.uBreath.value);
+  fem.val += (fem.target - fem.val) * (1 - Math.exp(-dt / 0.25));
+  U.uFem.value = fem.val;
+  if (hairObj) hairObj.visible = fem.val > 0.01;
+  if (hairBeads) hairBeads.visible = fem.val > 0.01;
+
+  // arc-reactor chest flare: coreHaze + nodeGlow + plexusRing all anchor cleanly on the sternum
+  const chestW = deformPoint(nodeRest).add(new THREE.Vector3(0, 0, 0.05));
+  coreHaze.position.copy(chestW); coreHaze.quaternion.copy(camera.quaternion);
+  coreHaze.material.uniforms.uI.value = 0.06 + 0.16 * fx.core;
+  nodeGlow.position.copy(chestW); nodeGlow.quaternion.copy(camera.quaternion);
+  nodeGlow.material.uniforms.uI.value = 0.55 + 0.15 * U.uBreath.value + fx.nodeKick + (s === 'speaking' ? 0.65 * fx.fast : s === 'thinking' ? 0.35 : 0);
+  plexusRing.position.copy(chestW); plexusRing.quaternion.copy(camera.quaternion);
+  plexusMat.uniforms.uOn.value = 0.5 + 0.8 * fx.nodeKick + (s === 'speaking' ? 0.55 * fx.fast : s === 'thinking' ? 0.35 : 0);
 }
 
 const pivot = U.uPivot.value;
@@ -1404,8 +1806,13 @@ const OK_PARENT = (o) => { try { const u = new URL(o); return ['localhost', '127
 addEventListener('message', (e) => {
   if (!OK_PARENT(e.origin)) return;
   if (e.data?.state) setState(e.data.state, 'ultron');
+  if (typeof e.data?.level === 'number' && Number.isFinite(e.data.level)) {
+    live.level = clamp(e.data.level, 0, 1);
+    live.at = performance.now();
+  }
   if (e.data?.palette) setPalette(e.data.palette);
   if (e.data?.motion) setMotion(e.data.motion);
+  if (e.data?.gender) setGender(e.data.gender);
 });
 
 // ------------------------------------------------------------------------------------------------ sizing & loop
