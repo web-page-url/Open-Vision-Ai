@@ -95,6 +95,42 @@ def test_local_payload_merges_trailing_system_messages_before_user_turn() -> Non
     ]
 
 
+def test_stop_local_llm_terminates_only_ollama_and_clears_brain_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import psutil
+
+    class _FakeProc:
+        def __init__(self, pid: int, name: str) -> None:
+            self.info = {"pid": pid, "name": name}
+            self.terminated = False
+            self.killed = False
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+        def kill(self) -> None:
+            self.killed = True
+
+    p_ollama = _FakeProc(101, "ollama.exe")
+    p_runner = _FakeProc(102, "ollama_llama_server.exe")
+    p_python = _FakeProc(103, "python.exe")
+
+    monkeypatch.setattr(
+        psutil, "process_iter", lambda _attrs: [p_ollama, p_runner, p_python]
+    )
+    monkeypatch.setattr(psutil, "wait_procs", lambda procs, timeout=2.0: (procs, []))
+    monkeypatch.setitem(b._BRAIN, "model", b.LOCAL_MODEL)
+
+    res = b.stop_local_llm()
+    assert res["ok"] is True
+    assert res["stopped"] == 2
+    assert p_ollama.terminated is True
+    assert p_runner.terminated is True
+    assert p_python.terminated is False
+    assert b._BRAIN["model"] == ""
+
+
 def test_local_uses_ollama_api_chat_and_normalizes_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

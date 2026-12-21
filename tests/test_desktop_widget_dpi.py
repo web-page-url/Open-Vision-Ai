@@ -84,3 +84,13 @@ def test_speaking_ring_draws_within_bounds_and_cleans_up():
     w._speaking_ring(False, "#ffc247")
     assert len(deleted) == 2
     assert w._speak_ring_ids == []
+
+
+def test_synth_persona_chime_wav_produces_valid_pcm_header() -> None:
+    wav = ultron_desktop.synth_persona_chime_wav(
+        {"wave": "sawtooth", "freqs": [140, 105, 210], "dur": 0.24}
+    )
+    assert wav[:4] == b"RIFF"
+    assert wav[8:12] == b"WAVE"
+    assert len(wav) > 1000
+    assert ultron_desktop.play_persona_chime({"wave": "sine", "freqs": [440]}) is False

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router';
-import { Check, ChevronDown, Copy, Crosshair, Download, Eye, History, Mic, MicOff, Send, Settings2, Sparkles, Square, Trash2, Upload, Users, Volume2, X } from 'lucide-react';
+import { Check, ChevronDown, Command, Copy, Crosshair, Download, Eye, History, Mic, MicOff, Power, Send, Settings2, Sparkles, Square, Trash2, Upload, Users, Volume2, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
@@ -14,6 +14,7 @@ import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
 import { UltronTour, VOICE, type TourPersona } from '../components/UltronTour';
 import { CouncilStage } from '../components/CouncilStage';
+import { HudCommandPalette, type PaletteItem } from '../components/HudCommandPalette';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, personaDemoStep, resolveOrbState, splitStatusSegments, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
 import { playPersonaChime, type ChimeSpec } from '../lib/personaAudio';
@@ -358,6 +359,25 @@ export function UltronPage() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const [showSettings, setShowSettings] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
+  const [stoppingLocal, setStoppingLocal] = useState(false);
+  const [localStopMsg, setLocalStopMsg] = useState('');
+  const stopLocalLlm = useCallback(async () => {
+    setStoppingLocal(true);
+    setLocalStopMsg('');
+    try {
+      const r = await fetch(`${hub()}/v1/ultron/local/stop`, { method: 'POST', headers: authHeaders() });
+      const d = r.ok ? await r.json().catch(() => null) : null;
+      const msg = d?.message || (r.ok ? 'Local LLM stopped.' : 'Could not stop local LLM.');
+      setLocalStopMsg(msg);
+      setLog((l) => [...l, { role: 'system', text: msg }]);
+    } catch {
+      setLocalStopMsg('Server unreachable.');
+    } finally {
+      setStoppingLocal(false);
+      setTimeout(() => setLocalStopMsg(''), 4000);
+    }
+  }, []);
   const [showRoster, setShowRoster] = useState(false);
   const [showcase, setShowcase] = useState(() => new URLSearchParams(window.location.search).get('orbdemo') === 'personas');
   const showcaseRef = useRef(showcase);
@@ -1625,12 +1645,18 @@ export function UltronPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowPalette((v) => !v);
+        return;
+      }
       const typing = (e.target as HTMLElement)?.closest('input, textarea, select');
-      if (e.code === 'Space' && !typing) {
+      if (e.code === 'Space' && !typing && !showPalette) {
         e.preventDefault();
         onCore();
       } else if (e.key === 'Escape') {
-        if (showCouncilSetup) setShowCouncilSetup(false);
+        if (showPalette) setShowPalette(false);
+        else if (showCouncilSetup) setShowCouncilSetup(false);
         else if (showRoster) setShowRoster(false);
         else if (showSettings) setShowSettings(false);
         else if (actions) setActions(null);
@@ -1642,7 +1668,7 @@ export function UltronPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [actions, navigate, onCore, showCouncilSetup, showRoster, showSettings, shutdown]);
+  }, [actions, navigate, onCore, showCouncilSetup, showPalette, showRoster, showSettings, shutdown]);
 
   useEffect(() => () => shutdown(), [shutdown]);
   // The setup's sentences start with "Ultron": don't answer them.
@@ -2064,6 +2090,16 @@ export function UltronPage() {
           </button>
           <button
             type="button"
+            className="jv-persona-pill jv-persona-btn"
+            aria-label="Open Command Palette (Ctrl+K)"
+            onClick={() => setShowPalette(true)}
+            title="Command Palette (Ctrl+K)"
+          >
+            <Command size={14} />
+            <kbd className="jv-kbd">Ctrl+K</kbd>
+          </button>
+          <button
+            type="button"
             className={`jv-icon ${showcase ? 'jv-on' : ''}`}
             onClick={() => setShowcase((v) => !v)}
             aria-label="Showcase all personas"
@@ -2248,6 +2284,21 @@ export function UltronPage() {
             <dt>Uptime</dt>
             <dd>{stats ? uptime(stats.uptime_s) : 'connecting…'}</dd>
           </dl>
+          {!onPhone() && (
+            <div className="jv-sys-actions">
+              <button
+                type="button"
+                className="jv-vram-btn"
+                disabled={stoppingLocal}
+                onClick={() => void stopLocalLlm()}
+                title="Stop local Ollama server/runner processes to free GPU VRAM"
+              >
+                <Power size={13} aria-hidden />
+                <span>{stoppingLocal ? 'Stopping local LLM…' : 'Stop Local LLM · Free VRAM'}</span>
+              </button>
+              {localStopMsg && <p className="jv-vram-msg">{localStopMsg}</p>}
+            </div>
+          )}
           </div>
           </div>
         </aside>
@@ -2928,6 +2979,106 @@ export function UltronPage() {
           </aside>
         </div>
       )}
+      {showPalette && (
+        <HudCommandPalette
+          onClose={() => setShowPalette(false)}
+          items={[
+            ...personas.map((p): PaletteItem => ({
+              id: `persona-${p.id}`,
+              group: 'Persona',
+              label: `Switch to ${p.name}`,
+              hint: p.tagline,
+              badge: p.id === persona.id ? 'Active' : p.role_badge,
+              color: p.accent,
+              keywords: `${p.id} ${p.name} ${p.role_badge ?? ''}`,
+              onSelect: () => {
+                switchPersona(p.id);
+              },
+            })),
+            {
+              id: 'act-council',
+              group: 'Mode',
+              label: 'Start Council Debate',
+              hint: 'Multi-AI split-screen debate',
+              keywords: 'council debate multi ai split',
+              onSelect: () => setShowCouncilSetup(true),
+            },
+            {
+              id: 'act-handsfree',
+              group: 'Mode',
+              label: settings.autoListen ? 'Disable Hands-Free' : 'Enable Hands-Free',
+              hint: 'Continuous voice listening without pressing Space',
+              badge: settings.autoListen ? 'ON' : 'OFF',
+              keywords: 'mic auto listen voice hands free',
+              onSelect: () => toggleHandsFree(!settings.autoListen),
+            },
+            {
+              id: 'act-vision',
+              group: 'Mode',
+              label: vision ? 'Exit Vision Mode' : 'Open Vision Mode',
+              hint: 'Show your webcam or screen to the active persona',
+              badge: vision ? 'ON' : 'OFF',
+              keywords: 'camera webcam vision eye',
+              onSelect: () => setVision((v) => !v),
+            },
+            ...(!onPhone()
+              ? [
+                  {
+                    id: 'act-pilot',
+                    group: 'Mode',
+                    label: pilot ? 'Stop Pilot Mode' : 'Start Pilot Mode',
+                    hint: 'Let the active persona drive mouse and keyboard',
+                    badge: pilot ? 'ON' : 'OFF',
+                    keywords: 'pilot desktop automation control',
+                    onSelect: () => void togglePilot(),
+                  },
+                  {
+                    id: 'act-vram',
+                    group: 'System',
+                    label: 'Stop Local LLM / Free VRAM',
+                    hint: 'Terminate running Ollama processes to reclaim GPU memory',
+                    keywords: 'ollama stop kill vram gpu memory local',
+                    onSelect: () => void stopLocalLlm(),
+                  },
+                ]
+              : []),
+            {
+              id: 'act-model',
+              group: 'System',
+              label: settings.model === 'qwen3.5:2b' ? 'Switch Brain to Cloud (Auto-Fallback)' : 'Switch Brain to Local-Only (Ollama)',
+              hint: settings.model === 'qwen3.5:2b' ? 'Currently Local-Only' : 'Currently Cloud + Local Fallback',
+              badge: settings.model === 'qwen3.5:2b' ? 'Local' : 'Cloud',
+              keywords: 'model brain cloud local ollama gemini',
+              onSelect: () => update({ model: settings.model === 'qwen3.5:2b' ? 'ultron-free' : 'qwen3.5:2b' }),
+            },
+            {
+              id: 'act-look',
+              group: 'Appearance',
+              label: look === 'humanoid' ? 'Switch to Neural Orb View' : 'Switch to 3D Sentinel Hologram',
+              hint: 'Toggle between 3D cybernetic bust and WebGL neural orb',
+              badge: look === 'humanoid' ? 'Sentinel' : 'Orb',
+              keywords: 'sentinel orb hologram 3d look appearance',
+              onSelect: () => setLook(look === 'humanoid' ? 'orb' : 'humanoid'),
+            },
+            {
+              id: 'act-roster',
+              group: 'Mindspace',
+              label: 'Open Mindspace Roster',
+              hint: 'Browse, preview, create, or import personas',
+              keywords: 'roster personas characters import',
+              onSelect: () => setShowRoster(true),
+            },
+            {
+              id: 'act-settings',
+              group: 'System',
+              label: 'Open Settings',
+              hint: 'Voice, accent, ears, model, and device preferences',
+              keywords: 'settings config preferences',
+              onSelect: () => setShowSettings(true),
+            },
+          ]}
+        />
+      )}
     </div>
   );
 }
@@ -3300,6 +3451,28 @@ const CSS = `
 .jv-council-chip.on{border-color:var(--pcol,var(--acc));color:var(--text);box-shadow:0 0 12px color-mix(in srgb,var(--pcol,var(--acc)) 28%,transparent)}
 .jv-council-form{display:flex;flex-direction:column;gap:10px}
 .jv-council-form input{height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:#07131a;color:var(--text);font-size:14px}
+.jv-kbd{display:inline-flex;align-items:center;padding:2px 6px;border-radius:5px;border:1px solid var(--line);background:rgba(4,10,16,.7);font:600 10px/1.2 "Cascadia Mono",Consolas,monospace;color:var(--muted);letter-spacing:.04em}
+.jv-sys-actions{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.jv-vram-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;width:100%;padding:7px 10px;border-radius:9px;border:1px solid color-mix(in srgb,var(--acc) 35%,transparent);background:color-mix(in srgb,var(--acc) 10%,rgba(4,10,16,.7));color:var(--text);font:600 11px/1.2 "Cascadia Mono",Consolas,monospace;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;transition:background .2s,border-color .2s,box-shadow .2s}
+.jv-vram-btn:hover:not(:disabled){background:color-mix(in srgb,var(--acc) 22%,rgba(4,10,16,.85));border-color:var(--acc);box-shadow:0 0 12px color-mix(in srgb,var(--acc) 30%,transparent)}
+.jv-vram-btn:disabled{opacity:.55;cursor:wait}
+.jv-vram-msg{margin:0;font-size:11px;color:var(--acc);text-align:center}
+.jv-cmd{width:min(560px,calc(100% - 28px));max-height:min(72vh,540px);padding:0;overflow:hidden;display:flex;flex-direction:column}
+.jv-cmd-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);color:var(--acc)}
+.jv-cmd-head input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--text);font-size:14px}
+.jv-cmd-head input::placeholder{color:var(--muted)}
+.jv-cmd-list{list-style:none;margin:0;padding:6px;overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+.jv-cmd-item{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--text);cursor:pointer;text-align:left;transition:background .12s,border-color .12s}
+.jv-cmd-item.on,.jv-cmd-item:hover{background:color-mix(in srgb,var(--acc) 14%,rgba(8,16,24,.75));border-color:color-mix(in srgb,var(--acc) 40%,transparent)}
+.jv-cmd-left{display:flex;align-items:center;gap:10px;min-width:0}
+.jv-cmd-dot{flex:none;width:9px;height:9px;border-radius:50%}
+.jv-cmd-text{display:flex;flex-direction:column;min-width:0}
+.jv-cmd-text strong{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jv-cmd-text small{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jv-cmd-right{flex:none;display:flex;align-items:center;gap:8px}
+.jv-cmd-badge{padding:2px 6px;border-radius:999px;border:1px solid color-mix(in srgb,var(--acc) 40%,transparent);color:var(--acc);font:600 10px/1.2 "Cascadia Mono",Consolas,monospace;text-transform:uppercase}
+.jv-cmd-group{font:10px/1 "Cascadia Mono",Consolas,monospace;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.jv-cmd-empty{padding:18px;text-align:center;color:var(--muted);font-size:13px}
 @media (max-width:900px){.jv-council-grid{grid-template-columns:1fr}}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 @keyframes jv-rot{to{transform:rotate(360deg)}}

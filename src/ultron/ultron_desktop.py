@@ -1449,6 +1449,7 @@ class UltronApp:
             threading.Thread(target=push, daemon=True).start()
         if announce:
             self.mouth.stop()
+            play_persona_chime(new_p.chime)
             self.mouth.say(new_p.greeting)
 
     def set_summon_any(self, enabled: bool) -> None:
@@ -1622,6 +1623,7 @@ class UltronApp:
         self.set_state("idle")
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
+        play_persona_chime(self.persona.chime)
         self.mouth.say(self.persona.greeting)
 
     def run(self) -> None:
@@ -1636,6 +1638,75 @@ class UltronApp:
         threading.Thread(target=self._boot, daemon=True, name="ultron-boot").start()
         self.icon.run_detached()  # tray runs in the background; the widget needs the main thread
         Widget(self).run()
+
+
+def synth_persona_chime_wav(
+    chime: dict[str, object] | None, sample_rate: int = 22050
+) -> bytes:
+    """Synthesize a short in-memory 16-bit PCM WAV for a persona's chime spec."""
+    import io
+    import math
+    import struct
+    import wave
+
+    spec = chime if isinstance(chime, dict) else {}
+    wave_kind = str(spec.get("wave") or "sine").lower()
+    raw_freqs = spec.get("freqs") or [440, 660]
+    freqs = [
+        max(60.0, min(4000.0, float(f)))
+        for f in raw_freqs
+        if isinstance(f, (int, float))
+    ]
+    if not freqs:
+        freqs = [440.0, 660.0]
+    dur = max(0.08, min(1.2, float(spec.get("dur") or 0.28)))
+    step_s = dur / len(freqs)
+    total_samples = max(1, int(sample_rate * dur))
+    step_samples = max(1, int(sample_rate * step_s))
+    amp = 0.22 * 32767.0
+
+    pcm = bytearray()
+    for i in range(total_samples):
+        note_idx = min(len(freqs) - 1, i // step_samples)
+        local_i = i - note_idx * step_samples
+        t = i / sample_rate
+        freq = freqs[note_idx]
+        phase = (t * freq) % 1.0
+        if wave_kind == "sawtooth":
+            raw = 2.0 * phase - 1.0
+        elif wave_kind == "triangle":
+            raw = 4.0 * abs(phase - 0.5) - 1.0
+        else:
+            raw = math.sin(2.0 * math.pi * phase)
+        # Smooth attack/release envelope per note to prevent audio clicks.
+        env_pos = local_i / step_samples
+        env = min(1.0, env_pos / 0.12) * min(1.0, (1.0 - env_pos) / 0.22)
+        sample = max(-32767, min(32767, int(raw * env * amp)))
+        pcm.extend(struct.pack("<h", sample))
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(pcm))
+    return buf.getvalue()
+
+
+def play_persona_chime(chime: dict[str, object] | None) -> bool:
+    """Play a persona's boot/switch chime asynchronously on Windows."""
+    if sys.platform != "win32" or os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    try:
+        import winsound
+
+        wav_bytes = synth_persona_chime_wav(chime)
+        winsound.PlaySound(
+            wav_bytes, winsound.SND_MEMORY | winsound.SND_ASYNC
+        )
+        return True
+    except Exception:
+        return False
 
 
 def watchdog() -> None:

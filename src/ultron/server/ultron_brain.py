@@ -2565,6 +2565,44 @@ def ultron_sentinel(request: Request, on: bool = True) -> dict[str, Any]:
     return sentinel_mode.presence()
 
 
+def stop_local_llm() -> dict[str, Any]:
+    """Stop any running local Ollama processes to free GPU VRAM and RAM."""
+    import psutil
+
+    targets: list[Any] = []
+    for proc in psutil.process_iter(["pid", "name"]):
+        try:
+            name = (proc.info.get("name") or "").lower()
+            if name.startswith("ollama"):
+                proc.terminate()
+                targets.append(proc)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    if targets:
+        _, alive = psutil.wait_procs(targets, timeout=2.0)
+        for proc in alive:
+            try:
+                proc.kill()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+    if _BRAIN.get("model") == LOCAL_MODEL:
+        _BRAIN["model"] = ""
+    count = len(targets)
+    msg = (
+        f"Stopped {count} local LLM process{'es' if count != 1 else ''} and freed VRAM."
+        if count
+        else "Local LLM is already stopped."
+    )
+    return {"ok": True, "stopped": count, "message": msg}
+
+
+@ultron_router.post("/v1/ultron/local/stop")
+def ultron_local_stop(request: Request) -> dict[str, Any]:
+    """Stop local Ollama server/runner processes to free GPU VRAM."""
+    _check(request)
+    return stop_local_llm()
+
+
 def machine_stats(sample: float | None = None) -> dict[str, Any]:
     """CPU, RAM, GPU (NVIDIA), the brain's model and speed, and uptime."""
     import shutil
