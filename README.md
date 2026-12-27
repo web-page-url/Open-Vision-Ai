@@ -2,61 +2,129 @@
 
 <img src="assets/ultron-banner.png" alt="Open Ultron: the glowing red neural orb next to the word ULTRON" width="820">
 
-# Talk to your PC. It answers. Then it does the work.
+# Talk to your PC or your phone. It answers. Then it does the work.
 
-### One free, open-source Windows app: a full voice assistant **and** Pilot, an AI that drives your PC by voice. A free alternative to OpenAI's Skydive.
+### One free, open-source assistant for Windows and Android. Ask it anything out loud, or switch on **Pilot** and it uses the mouse or the touchscreen for you.
 
-| 🎙️ **Ask it anything** | 🖱️ **Let it take the mouse** |
+> 🎉 **New: Ultron is on your phone.** Ultron for Android 1.0.7 is out as a test version. **[Download the APK and see what's new](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.7-test)**
+
+### 📖 Setup guides: [💻 PC guide](docs/getting-started/voice-assistant.md) · [📱 Android guide](docs/getting-started/android.md)
+
+| 💻 **On your PC** | 📱 **On your phone** |
 | :---: | :---: |
-| <img src="assets/ultron-demo.gif" alt="The Ultron neural orb reacting to the wake word, listening, thinking and speaking" width="400"> | <img src="assets/pilot-demo.gif" alt="Pilot mode: an AI cursor clicks Calculator's buttons by itself and gets 42, then 56" width="400"> |
-| *"Ultron, what's the weather, and when's my first meeting?"*<br>A spoken answer in a second or two. | *"Ultron, pilot mode. Add 12 and 30."* Then: *"Now multiply 7 by 8."*<br>An AI cursor clicks it all. Nobody touches the mouse. |
+| <img src="assets/pilot-demo.gif" alt="Pilot on Windows: an AI cursor clicks Calculator's buttons by itself and gets 42, then 56" width="400"> | <img src="assets/android-pilot.webp" alt="Pilot on Android, two real runs on a demo page: it scrolls and likes two posts, and it writes a comment and asks before posting it" width="330"> |
+| *"Pilot mode. Add 12 and 30."* Then: *"Now multiply 7 by 8."*<br>An AI cursor clicks it all. Nobody touches the mouse. | *"Scroll down to Sam's post and like it."*<br>It scrolls and taps by itself.<br>Before it posts a comment, it asks **Yes or No**. |
 
-**One repo. $0. Windows 10/11. With Voice ID, it answers to you, not the TV.**
+**$0. Windows 10/11 and Android. No subscription, no account with us.**
 
 [![Stars](https://img.shields.io/github/stars/codeWithNitish01/OpenUltron?style=social)](https://github.com/codeWithNitish01/OpenUltron/stargazers)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green)](LICENSE)
-[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)](#quick-start)
+[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6)](#on-your-pc-windows)
+[![Android](https://img.shields.io/badge/Android-test%20version%201.0.7-3DDC84)](#on-your-phone-android)
 [![Price](https://img.shields.io/badge/price-%240-brightgreen)](#is-it-really-free)
-[![Local-first](https://img.shields.io/badge/servers-127.0.0.1%20only-red)](#privacy)
 
-**[⚡ Quick start](#quick-start)** · [What you can say](#what-you-can-say) · [vs. Skydive](#pilot-vs-openai-skydive) · [All features](#everything-it-does) · [Privacy](#privacy)
+**[⚡ Get it](#get-it)** · [What you can say](#what-you-can-say) · [All features](#everything-it-does) · [PC + phone together](#pc-and-phone-together) · [vs. Skydive](#pilot-vs-openai-skydive) · [Privacy](#privacy)
 
 </div>
 
 ---
 
-## What you can say
+## Get it
 
-Wake it with **"Ultron"**. Ask, and it answers out loud. Say **"pilot mode"**, and it takes the mouse.
-
-| You say | What happens |
+| 💻 **PC (Windows 10/11)** | 📱 **Phone (Android)** |
 |---|---|
-| 🌦️ *"Ultron, what's the weather, and when's my first meeting?"* | Answers out loud from your Google Calendar and the forecast. |
-| ⏰ *"Ultron, remind me to call Mom at 7."* | Sets the reminder. You get it at 7. |
-| 👀 *"Ultron, what's on my screen?"* | A **local** vision model looks and explains. The screenshot never leaves your PC. |
-| 📧 *"Ultron, any new mail from my boss?"* | Reads your Gmail and can draft a reply. It never sends mail on its own. |
-| 🎟️ *(example)* *"Pilot mode. Find flights from Hyderabad to Delhi this Friday."* | Opens the travel site, types the cities and date, hits **Search**. You pick the seat and pay. |
-| ✍️ *(example)* *"Pilot mode. Post on X: I just taught my PC to listen to me."* | Writes the post in your open X tab, then waits for your **"yes"** before it hits Post. |
-| 🎵 *(example)* *"Pilot mode. Open YouTube and play lo-fi music."* | Switches to YouTube, searches, clicks play. |
+| 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Node.js 22.22+](https://nodejs.org) | 1. Download [`Ultron-1.0.7-test-arm64.apk`](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.7-test) on your phone |
+| 2. Clone the repo and [install it](#on-your-pc-windows) | 2. Open it and allow the install |
+| 3. Double-click **`Start Ultron.cmd`** | 3. Pick how it thinks: your PC, a free AI key, or Google Gemma on the phone itself |
+| 4. Say **"Ultron, what's the weather?"** | 4. Tap the orb and ask **"What's the weather in Pune?"** |
 
-<sub>The Calculator run at the top is the only recorded Pilot demo so far. The Pilot rows marked "example" are things you can ask of what you can ask; how far it gets on a busy website depends on the site and the free model you use.</sub>
+📖 **Step by step, with help for common problems: [PC guide](docs/getting-started/voice-assistant.md) · [Android guide](docs/getting-started/android.md)**
 
-**No internet?** The voice assistant keeps working on a local model. **Someone else talking?** It ignores them: Voice ID only answers you.
+You can use either one alone. If you have both, [link them](#pc-and-phone-together) with a QR code.
 
 ---
 
-## Why one repo beats three apps
+## What you can say
 
-You don't need a voice assistant from one project, a "computer use" agent from another and a paid plan for the good model. Ultron is all of it, in one install:
+| 💻 **To your PC** | 📱 **To your phone** |
+|---|---|
+| 🌦️ *"Ultron, what's the weather, and when's my first meeting?"* | 🌦️ *"Will it rain tomorrow?"* |
+| ⏰ *"Ultron, remind me to call Mom at 7."* | ⏰ *"Remind me in 20 minutes to check the oven."* |
+| 👀 *"Ultron, what's on my screen?"* | 📷 Point the camera at a menu and tap **Translate** |
+| 📧 *"Ultron, any new mail from my boss?"* | 🅿️ *"Remember that I park on level 3."* Later: *"Where did I park?"* |
+| 🎵 *"Ultron, pause the music."* | 🔦 *"Turn on the flashlight."* *"Volume 40."* *"Next song."* |
+| 🖱️ *"Pilot mode. Open YouTube and play lo-fi music."* | 🎯 Tap the crosshair: *"Open Clock and set an alarm for 7."* |
+| ✍️ *"Pilot mode. Post on X: I just taught my PC to listen to me."* It waits for your **"yes"** before it posts. | ✍️ *"Write Lovely photo under Asha's post."* It waits for your **Yes** before it posts. |
 
-- 🎙️ **A real voice assistant.** Offline "Ultron" wake word, offline speech-to-text, spoken answers in a second or two, reminders, calendar, Gmail, web search, memory.
-- 🖱️ **An AI that drives your PC.** Pilot reads the buttons on screen by name, the way a screen reader does, and clicks them for you. It's a free alternative to OpenAI's Skydive, and it runs on Windows today.
-- 💸 **Free.** Free NVIDIA and OpenRouter models, or a local model on your own PC. No credit card, no subscription.
-- 🔐 **It answers to you.** Voice ID learns your voice on your PC and ignores voices it doesn't recognise as yours, like the TV, a YouTube video or a friend shouting "Ultron".
-- 🛑 **You stay in charge.** Press **Esc twice** or move your mouse and Pilot stops. It asks before anything that deletes, sends, buys or installs, and it refuses to type passwords or card numbers.
-- 🧑‍💻 **Open source.** Apache 2.0. Read every line, change anything, ship your own.
+<sub>The two recordings at the top are real runs: Calculator on Windows, and a demo page on an Android emulator. The other Pilot lines are examples of what you can ask. How far Pilot gets depends on the app and on the AI model you use.</sub>
 
-If you want AI that works for you and not for a subscription, **a ⭐ is how more people find it.**
+---
+
+## Everything it does
+
+| | 💻 **PC** | 📱 **Phone** |
+|---|:---:|:---:|
+| Ask by voice, get a spoken answer | ✅ | ✅ |
+| Type instead of talking | ✅ | ✅ |
+| **Pilot**: clicks or taps, scrolls and types in your apps | ✅ | ✅ Android 11+ |
+| Asks before it posts, sends, buys or deletes | ✅ | ✅ |
+| Weather, news and web search | ✅ | ✅ |
+| Reminders | ✅ | ✅ in your clock app |
+| Alarms and timers | ✅ as reminders | ✅ |
+| Remembers what you tell it | ✅ | ✅ |
+| Music, volume, open an app | ✅ | ✅ |
+| Camera: ask about what you show it | ✅ | ✅ front, back or both |
+| Works offline | ✅ with Ollama | ✅ with Google Gemma |
+| Free AI keys, or your own paid one | ✅ | ✅ |
+| Orb and humanoid looks, 7 colours | ✅ | ✅ |
+| Wake word "Ultron", hands-free | ✅ | Tap to talk for now |
+| Voice ID: answers only your voice | ✅ | |
+| Calendar and Gmail | ✅ | Through your linked PC |
+
+### 💻 On the PC
+
+- **Hands-free.** The "Ultron" wake word and speech-to-text run offline. Answers come back in a deep, metallic voice.
+- **Voice ID.** It learns your voice on your PC and ignores the ones it doesn't recognise, like the TV or a friend shouting "Ultron".
+- **Pilot.** It drives Windows apps and websites with its own red cursor, and reuses the windows and tabs you already have open. Press **Esc twice** or move the mouse to stop it.
+- **Instant commands.** Time, volume, media, brightness, lock and opening apps take about 0.1 s, with no AI call.
+- **Your day.** Reminders, a morning brief, Google Calendar, and Gmail that reads and drafts but never sends.
+- **Vision mode.** Show your webcam a meal or a product and ask about it. Hold up an open palm to make Ultron stop talking.
+- **"What's on my screen?"** A model on your own PC looks and explains. The screenshot stays there.
+- **PC care.** System status, app usage, start-up apps, closing apps and clearing temporary files.
+- **Browser, files and clipboard.** It opens web pages, reads them, clicks and types in them, opens your files, and reads your clipboard when you ask.
+- **Telegram.** Send a text or a voice note from anywhere and get a voice reply.
+- **Languages.** English, Hindi and Brazilian Portuguese.
+- **The looks.** A floating orb on your desktop and a full-screen HUD. Prefer a face? Say *"humanoid mode"*.
+
+<div align="center">
+<img src="assets/ultron-looks.png" alt="The Ultron HUD on the PC: the red neural orb on the left, the humanoid Sentinel hologram on the right" width="820">
+</div>
+
+### 📱 On the phone
+
+- **Instant commands.** Alarms, timers, reminders, flashlight, volume, battery, music, calls, opening apps and settings pages. They need no AI key, and all but playing a new song work without internet.
+- **Routines.** *"When I say movie time, volume 40, turn off the flashlight and open Netflix."* Then just say *"Movie time."*
+- **Pilot.** It reads the buttons on the screen, then taps, scrolls and types for you. A **STOP** button stays on top. It refuses banking, payment and password apps, and never types into password boxes.
+- **Camera.** Translate a menu, ask what something is, or count calories, with the back camera, the front one, or both at once.
+- **Weather, news and web search**, with no PC needed.
+- **Memory.** *"Remember that I park on level 3."* It stays on the phone. Passwords, codes and card numbers are never kept.
+- **Three ways to think.** Your PC's brain, free keys from OpenRouter, NVIDIA or Google, or Google's Gemma on the phone itself (2.5 GB, once), which is private and works in airplane mode.
+- **No surprise bills.** Claude and OpenAI keys work too, but only after you switch one on and accept the cost warning.
+- **Keys stay safe.** They're encrypted with the Android Keystore and left out of backups.
+
+<div align="center">
+<img src="assets/android-screens.webp" alt="Ultron on Android: the humanoid look, a French menu translated by the camera, a remembered parking spot on a real Pixel 10, the free and paid AI keys, and linking to a PC" width="820">
+</div>
+
+<sub>**This is a test version.** It has run on real Xiaomi, Honor, Samsung, Motorola and Pixel phones. Pilot and the newest fixes still need more of them: [tell us how it goes on yours](https://github.com/codeWithNitish01/OpenUltron/issues/150). There's no Play Store or iPhone version yet.</sub>
+
+---
+
+## PC and phone together
+
+Scan a QR code once, and the phone uses your PC's AI, its tools and its voice, with one shared chat history. Ask about your calendar from the kitchen, and the PC looks it up. When the PC is off, the phone carries on by itself and adds its chats to the history later.
+
+The link runs over [Tailscale](https://tailscale.com), so only your own devices can reach your PC. [How to link them](docs/getting-started/android.md#5-link-your-pc).
 
 ---
 
@@ -65,7 +133,7 @@ If you want AI that works for you and not for a subscription, **a ⭐ is how mor
 | | OpenAI Skydive | **Open Ultron** |
 |---|---|---|
 | Price | Paid ChatGPT Pro or Business Premium plan | **Free** |
-| Runs on | macOS and Windows | **Windows 10/11** |
+| Runs on | macOS and Windows | **Windows 10/11 and Android** |
 | Region limits | Pro: not yet in the EEA, UK or Switzerland | **None from us** |
 | Open source | No | **Yes, Apache 2.0** |
 | Works without internet | Not stated | **The voice assistant does** (local model). Pilot needs a model to plan clicks. |
@@ -80,13 +148,15 @@ If you want AI that works for you and not for a subscription, **a ⭐ is how mor
 
 ## Quick start
 
-You need **Windows 10/11**, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22+](https://nodejs.org) and a microphone.
+### On your PC (Windows)
+
+You need **Windows 10/11**, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js 22.22+](https://nodejs.org) and a microphone.
 
 ```bash
 git clone https://github.com/codeWithNitish01/OpenUltron.git
 cd OpenUltron
 uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser
-cd frontend && npm install && cd ..
+cd frontend && npx -y npm@11.19.0 install && cd ..
 ```
 
 Grab a free key at **[build.nvidia.com](https://build.nvidia.com)** (starts with `nvapi-`) and set up the free model router in [steps 3 and 4](#3-free-nvidia-nemotron-api-key). Then double-click **`Start Ultron.cmd`** and try:
@@ -95,33 +165,36 @@ Grab a free key at **[build.nvidia.com](https://build.nvidia.com)** (starts with
 
 Pilot looks at up to 8 screens per request. For a long job it stops and asks; say *"keep going"* and it carries on.
 
----
+### On your phone (Android)
 
-## Everything it does
+1. On the phone, download `Ultron-1.0.7-test-arm64.apk` from the [release page](https://github.com/codeWithNitish01/OpenUltron/releases/tag/android-v1.0.7-test), open it and allow the install. It's a test version, so Android will warn you that it isn't from the Play Store.
+2. Choose how Ultron should think: **Link my PC**, **AI key** (free from OpenRouter, NVIDIA or Google), or **On this phone** (Gemma, best with 6 GB of memory or more). You can add the others later.
+3. Tap the orb and talk, or type. The camera button is on the left.
+4. For Pilot, tap the crosshair and allow **Ultron Pilot** in Android's Accessibility settings. It switches itself off after 5 quiet minutes and when the phone locks.
 
-- 🎙️ **Hands-free.** Offline "Ultron" wake word, offline speech-to-text, a deep metallic voice.
-- ⚡ **Instant commands.** Time, volume, media, brightness, lock and opening apps run in about 0.1 s with no AI call at all.
-- 🧰 **Real tools.** Weather, web search, reminders and a morning brief, Google Calendar, Gmail (read and draft), memory, files, clipboard, browser automation, "what's on my screen".
-- 🖱️ **Pilot mode.** Drives any Windows app or website by voice, reusing the windows and tabs you already have open.
-- 🏠 **Works offline.** No internet? It falls back to a local [Ollama](https://ollama.com) model that runs on a 4 GB GPU.
-- 🆓 **Any brain you like.** Free NVIDIA Nemotron and OpenRouter models by default, or your own key for Gemini, OpenAI, Claude, GLM, DeepSeek or any OpenAI-compatible service.
-- 📱 **Telegram.** Send a text or a voice note from your phone, get a voice reply back.
-- 🔴 **Looks the part.** A floating orb on your desktop and a full-screen sci-fi HUD. Prefer a face? Say *"humanoid mode"*.
-
-<div align="center">
-<img src="assets/ultron-looks.png" alt="The Ultron HUD: the red neural orb on the left, the humanoid Sentinel hologram on the right" width="820">
-</div>
+The timers, alarms, flashlight and volume work before you add any key. Everything else, from Pilot to linking your PC, is in the **[Android setup guide](docs/getting-started/android.md)**.
 
 ---
 
 ## Privacy
 
+**On the PC**
+
 - Everything listens on `127.0.0.1` only. Telemetry from upstream is switched off.
 - Your wake word, speech-to-text and voiceprint stay on your PC. Only the text of your request goes to the AI model you chose, and the voice assistant can run fully local.
 - API keys, one-time codes and card numbers are scrubbed before anything reaches a cloud model.
 - "What's on my screen" uses a **local** vision model; those screenshots never leave your PC.
+- Vision mode sends one webcam frame per question to a free cloud vision model. It's never saved.
 - When you ask about your mail, calendar or the web, that text goes to the model you chose, like any request.
 - Pilot's driver is a free cloud model by default; you can point `ULTRON_PILOT_MODEL` at another one. Pilot sends the AI the **names** of the buttons on screen. Only to click an icon with no name does it send one picture of that one window to a free cloud vision model, never while a password field is showing, and Ultron doesn't log the picture. That model provider's own policy applies.
+
+**On the phone**
+
+- What you ask goes only to the AI you chose. With Gemma it stays on the phone.
+- Web searches go to DuckDuckGo or Wikipedia, news to Google News, and your city to Open-Meteo. No key or account is sent with them.
+- Speech-to-text uses your phone's own speech service.
+- Pilot sends the words on the screen to your AI. Card numbers and one-time codes are hidden first.
+- On its free plan, Google may use what you send to improve its products.
 
 Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md). Found a vulnerability? Please open a private security advisory instead of a public issue.
 
@@ -144,10 +217,10 @@ Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md). Found a vulnera
 
 | | |
 |---|---|
-| OS | Windows 10/11 for the desktop orb, Pilot and most PC control (opening apps by name also works on macOS). The server, CLI and HUD also run on macOS/Linux. |
+| OS | Windows 10/11 for Pilot and most PC control (opening apps by name also works on macOS and Linux). The desktop orb runs on Windows and Linux. The server, CLI and HUD also run on macOS. |
 | Python | 3.11 – 3.13 |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package manager |
-| [Node.js](https://nodejs.org) 22+ | HUD frontend + OmniRoute |
+| [Node.js](https://nodejs.org) 22.22+ | HUD frontend + OmniRoute |
 | [Ollama](https://ollama.com/download) | Local models (optional but recommended) |
 | [Rust](https://rustup.rs) | Only for the native extension (`--group desktop-native`) |
 | A microphone | For voice |
@@ -160,7 +233,7 @@ Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md). Found a vulnera
 git clone https://github.com/codeWithNitish01/OpenUltron.git
 cd OpenUltron
 uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser --group desktop-native
-cd frontend && npm install && cd ..
+cd frontend && npx -y npm@11.19.0 install && cd ..
 ```
 
 Drop `--group desktop-native` if you do not have Rust installed; everything still works, a little slower.
@@ -295,6 +368,15 @@ default_model = "ultron-free"
 
 or double-click **`Start Ultron.cmd`**. This starts OmniRoute and the Ultron server hidden, shows the tray icon and floating orb, and opens the HUD. Right-click the orb or tray icon for options (mute mic, private offline voice, quit).
 
+**Linux (desktop app with the orb):**
+
+```bash
+uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser --python 3.11
+.venv/bin/python -m ultron.ultron_desktop --open
+```
+
+Use Python 3.11 on Linux: the wake word's `tflite-runtime` has no Linux wheels for newer Pythons. The tray icon needs AppIndicator support (on Arch: `libayatana-appindicator`, on Ubuntu: `gir1.2-ayatanaappindicator3-0.1`) plus `uv pip install PyGObject`. Without it the app still runs, but the tray icon does not show on Wayland bars such as Waybar. Tk must be installed too (`tk` / `python3-tk`). Install `espeak-ng` for the private offline voice. The HUD opens in Edge, Chromium, Chrome or Brave if one is installed. Ultron's own browser uses the same ones, else Firefox. Pilot and floating the HUD are Windows-only for now, and the orb shows on a dark square because Tk on Linux has no see-through colour.
+
 **Any OS (server + HUD in the browser):**
 
 ```bash
@@ -332,6 +414,7 @@ Then open **http://localhost:5173/ultron**.
 | "Network error" opening the HUD | Vite listens on `localhost` (IPv6 on some PCs). Use `http://localhost:5173`, not `127.0.0.1`. |
 | Empty replies from Nemotron | Leave `OMNIROUTE_REASONING` unset (default `none`). Reasoning mode spends the whole reply on hidden thinking. |
 | Provider keys "expired" after restart | Set a fixed `STORAGE_ENCRYPTION_KEY` in `~/.omniroute/.env` and re-enter the keys once. |
+| `npm error Unsupported engine` | Your Node.js came with an older npm. Run `npx -y npm@11.19.0 install` in the `frontend` folder instead of `npm install`. |
 | Slow first local reply | Normal: the model loads into memory once (10–20 s), then stays warm. |
 | `ultron gui` won't start after an update | Close any open `ultron chat` window (it locks `ultron.exe`) and run `uv sync` again. |
 | Windows 11 Smart App Control blocks `ultron.exe` (`os error 4551`) | Ultron starts its server and HUD through `python.exe -m ultron.cli` to avoid spawning the unsigned `ultron.exe` launcher. If Windows still blocks a CLI command, run `.venv\Scripts\python.exe -m ultron.cli doctor` instead of `ultron doctor`. |
@@ -345,7 +428,7 @@ Logs: `~/.openjarvis/desktop.log` (orb) and `~/.openjarvis/server.log` (server).
 
 ## FAQ
 
-**Is Pilot like OpenAI's Skydive?** Same idea: you say what you want and an AI operates your computer. Pilot is free, open source and runs on Windows today; Skydive is part of paid ChatGPT plans and runs on macOS. See the [comparison](#pilot-vs-openai-skydive).
+**Is Pilot like OpenAI's Skydive?** Same idea: you say what you want and an AI operates your device. Pilot is free, open source and runs on Windows and Android; Skydive is part of paid ChatGPT plans. See the [comparison](#pilot-vs-openai-skydive).
 
 **Will it pay for things on its own?** No. It asks for your "yes" before clicks that buy, send, delete or install, and it never types passwords, PINs or card numbers. Paying is yours.
 
@@ -355,6 +438,12 @@ Logs: `~/.openjarvis/desktop.log` (orb) and `~/.openjarvis/server.log` (server).
 
 <a id="is-it-really-free"></a>
 **Is it really free?** Yes. NVIDIA and OpenRouter both offer free, rate-limited tiers, and Ollama is free and fully local. You never need a credit card to run Ultron. Pilot uses the same free key as the assistant, so there's no extra account.
+
+**Is there an iPhone app, or a Play Store version?** Not yet. The Android app is a download from this repo while we test it.
+
+**Do I need the PC to use the phone app?** No. It works alone with a free key, or offline with Gemma. Linking a PC adds the PC's tools, such as your calendar and Gmail.
+
+**Can Pilot use every app on my phone?** No. It refuses banking, payment and password apps, and it can tap the wrong thing in others, so watch it work. It needs Android 11 or newer.
 
 **Does it need a GPU?** No. Speech-to-text runs on the CPU. A 4 GB GPU makes the local fallback model faster.
 
@@ -369,14 +458,19 @@ uv sync --extra dev
 uv run pytest tests/ -q
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: **Pilot on macOS/Linux**, more instant commands, new wake-word variants, translations, new voices.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: **testing the Android app on real phones** ([checklist](https://github.com/codeWithNitish01/OpenUltron/issues/150#issuecomment-7962760645)), **Pilot on macOS/Linux**, more instant commands, new wake-word variants, translations, new voices.
 
 ## Roadmap
 
 - [x] Pilot mode: Ultron drives your Windows PC
+- [x] Ultron for Android, with Pilot on the phone (test version)
+- [ ] "Hey Ultron" on Android while the app is closed
+- [ ] Contacts and calendar on Android
+- [ ] Ultron for Android out of testing
 - [ ] One-click Windows installer
 - [ ] Pilot on macOS and Linux
-- [ ] macOS + Linux desktop orb
+- [x] Linux desktop orb
+- [ ] macOS desktop orb
 - [ ] Custom wake words from the settings drawer
 - [ ] More free providers in the default OmniRoute combo
 
@@ -392,6 +486,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: **Pilot on macOS/Linux**, m
 
 ---
 
+## Also from this maker
+
+**[HookDNA](https://github.com/codeWithNitish01/HookDNA)**: finds out which hooks work on your Shorts, Reels or TikTok channel, then plans your next week of videos around them. Free, open source and runs on your own computer. [Try it in your browser](https://codewithnitish01.github.io/HookDNA/?demo).
+
+---
+
 ## Support Ultron
 
 Ultron is free and always will be. If it saves you time, a ⭐ on GitHub helps others find it, and a cup of coffee (or chai, tea, café…) keeps its one human building it.
@@ -401,7 +501,7 @@ Ultron is free and always will be. If it saves you time, a ⭐ on GitHub helps o
 | From India · UPI | Outside India · USDT (ERC-20) |
 | :---: | :---: |
 | <img src="assets/donate-upi.png" alt="UPI QR code" width="180"> | <img src="assets/donate-usdt-erc20.png" alt="QR code for the USDT (ERC-20) donation address" width="180"> |
-| Scan with any UPI app · a chai or coffee ☕ | `0x0FCC9898c5b9a3AC2961a05bAcd983405F3Bc584` |
+| `openultron@ybl` · scan with any UPI app | `0x0FCC9898c5b9a3AC2961a05bAcd983405F3Bc584` |
 
 </div>
 
@@ -433,7 +533,7 @@ Open Ultron would not exist without **[OpenJarvis](https://github.com/open-jarvi
 
 **What comes from OpenJarvis:** the framework itself: the engine layer (Ollama, vLLM, cloud engines), agents, tools and registries, memory and storage backends, skills, connectors, channels, presets, the eval suite, the learning loop, the Rust security crates, the CLI and the base web/desktop UI.
 
-**What Open Ultron adds:** the voice assistant layer and Pilot: desktop orb and tray app, offline "Ultron" wake word, the holographic HUD, Pilot mode, the OmniRoute free-model engine with local fallback, the assistant brain and its tools (PC, browser, desktop control, reminders, calendar, Gmail, screen reading), the Ultron voice, Telegram voice notes, secret redaction for assistant tool output, and telemetry removal.
+**What Open Ultron adds:** the voice assistant layer, the Android app and Pilot: desktop orb and tray app, offline "Ultron" wake word, the holographic HUD, Pilot mode, the OmniRoute free-model engine with local fallback, the assistant brain and its tools (PC, browser, desktop control, reminders, calendar, Gmail, screen reading), the Ultron voice, Telegram voice notes, secret redaction for assistant tool output, and telemetry removal.
 
 Open Ultron is a derivative work used under the [Apache License 2.0](LICENSE); the original copyright notice is kept and attribution is in [NOTICE](NOTICE). Project site: [openjarvis.stanford.edu](https://openjarvis.stanford.edu/). If you use the framework in research, please cite the original paper:
 
@@ -450,6 +550,8 @@ Open Ultron is a derivative work used under the [Apache License 2.0](LICENSE); t
 ```
 
 Voice ID uses the [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34 speaker model trained on VoxCeleb ([model](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM), CC BY 4.0), run locally with onnxruntime.
+
+Pilot on Android builds on [OpenPhoneUse](https://github.com/joungminsung/OpenPhoneUse) (MIT) by joungminsung, and the phone's instant commands are adapted from [@vikas-kashyap97](https://github.com/vikas-kashyap97)'s app. The full list is in [android/CREDITS.md](android/CREDITS.md).
 
 Pilot mode's one-command-per-line design was inspired by [Freefall](https://github.com/walidboulanouar/freefall) (MIT) by Walid Boulanouar.
 

@@ -10,6 +10,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+**Fixed:** quitting the desktop app left its server running, so the next launch attached
+to the old one.
+
+**Teach Ultron a task (Android).** Say "let me teach you to ...", do it once in any app,
+and Ultron repeats the same steps whenever you ask, without an AI. It stops when a button
+isn't there any more, asks before sending, buying or deleting, and never learns passwords.
+
+**Accessibility: ADHD mode.** Settings, then **Accessibility**. Ultron answers with
+the next step first, in a few short sentences, one step at a time. Off by default.
+The switch is kept on the PC, so it also applies to the desktop voice and Telegram.
+
 **Vision mode.** Press **Vision mode** (under the core or the eye in the top bar) or
 say "Ultron, vision mode", and your webcam fills the HUD. Show Ultron anything and
 ask: calories in your food, whether the chicken is cooked, how your makeup looks,
@@ -21,6 +32,22 @@ draggable window that stays on top, like a Teams call. Hand, face and body track
 (Google MediaPipe) is drawn over the video and runs on your PC in a sandboxed frame;
 hold up an open palm to make Ultron stop talking. "Exit vision mode" turns the
 camera off.
+
+**Android app** (`android/`). The Ultron HUD on your phone, on its own or linked to
+your PC by QR code. Orb and humanoid looks, voice, and a camera mode with the back
+camera, the front one or both at once. Without the PC it answers with free NVIDIA,
+OpenRouter and Google keys, or offline with Google's Gemma on the phone. Claude and
+OpenAI keys work too, but only after you switch one on and accept that it costs money.
+Test APKs are on the [releases page](https://github.com/codeWithNitish01/OpenUltron/releases).
+Up to 1.0.4 it also gained Pilot (taps, scrolls and types in your apps, and asks
+before it posts, sends, buys or deletes), instant commands that need no AI key,
+and weather, news, web search and memory without the PC.
+1.0.6 adds updates from inside the app, a Settings menu with a page per topic, a
+default look of your choice, answers in the language you speak, and a quicker Pilot.
+
+**Routines on the phone.** "When I say movie time, volume 40 and open Netflix", then
+just "movie time". Also "when I get home, …", which waits for "I'm home". Made of
+instant commands, so they need no AI key, internet or new permission.
 
 **Phone pairing on the PC** (`src/ultron/phone_link.py`). Settings → Phone →
 **Pair my phone** makes a pairing key in `~/.openjarvis/phone.key`. Requests

@@ -37,15 +37,17 @@ from urllib.parse import quote
 import httpx
 import tomllib
 
+from ultron import languages
 from ultron.core.paths import get_config_dir
 from ultron.core.utils import open_path
+from ultron.first_run import ollama_host
 from ultron.server.ultron_safety import _lock, db, looks_secret
 
 logger = logging.getLogger(__name__)
 # httpx logs every request URL at INFO; Telegram URLs contain the bot token.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
-LOCAL_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+LOCAL_URL = ollama_host()
 VISION_MODEL = os.environ.get("ULTRON_VISION_MODEL", "qwen3.5:2b")
 # Loading the model takes ~17-50 s; kept loaded it answers in ~5 s. It holds
 # ~2.7 GB of the GPU's 4 GB while loaded. ponytail: "-1" (always loaded) by
@@ -169,8 +171,9 @@ TOOLS = [
     _fn("lock_pc", "Lock the PC now."),
     _fn(
         "power",
-        "Sleep, restart or shut down the PC (asks the user first).",
-        {"action": _S},
+        "Sleep, restart or shut down the PC (asks the user first). Turning it off is "
+        "'shut down', never 'sleep'.",
+        {"action": {"type": "string", "enum": ["sleep", "restart", "shut down"]}},
         ["action"],
     ),
 ]
@@ -615,7 +618,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         fact = re.sub(r"\s+", " ", str(args.get("fact", ""))).strip()[:300]
         if not _asked(
             said,
-            r"\b(remember|don'?t forget|note (that|down)|keep in mind|yaad rakh|save (this|that))\b",
+            rf"\b({languages.phrases('remember')})\b",
         ):
             return "Only save memories when the user explicitly asks you to remember something."
         if not fact:
@@ -634,7 +637,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "forget":
         words = str(args.get("fact", "")).strip()
-        if not words or not _asked(said, r"\b(forget|delete|remove|erase|bhool)\b"):
+        if not words or not _asked(said, rf"\b({languages.phrases('forget')})\b"):
             return "Only forget things when the user asks."
         with _lock, db() as con:
             n = con.execute(
@@ -647,9 +650,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "set_reminder":
         text = str(args.get("text", "")).strip()[:200]
-        if not _asked(
-            said, r"\b(remind|reminder|alarm|wake me|alert me|yaad dila|notify me)\b"
-        ):
+        if not _asked(said, rf"\b({languages.phrases('remind')})\b"):
             return "Only set reminders the user asked for."
         when = _parse_when(args.get("at"), args.get("in_minutes"))
         if not text or when is None:

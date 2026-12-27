@@ -1,6 +1,7 @@
 import type { ModelInfo, SavingsData, ServerInfo } from '../types';
 import { serializeToolCallArguments } from './tool-call';
 import { timeZoneHeaders } from './timezone';
+import { getPhonePairKey } from './vault';
 
 // ---------------------------------------------------------------------------
 // Supabase config
@@ -110,12 +111,8 @@ export const authHeaders = (
     typeof localStorage !== 'undefined' ? localStorage.getItem('ultron.owner') : '';
   if (owner) h['X-Ultron-Owner'] = owner;
   // Phone link (Android app only): lets the paired phone reach the PC (lib/phone.ts).
-  try {
-    const phone = JSON.parse(localStorage.getItem('ultron.phone') || '{}').key;
-    if (phone) h['X-Ultron-Phone'] = phone;
-  } catch {
-    /* no link saved */
-  }
+  const phone = getPhonePairKey();
+  if (phone) h['X-Ultron-Phone'] = phone;
   return h;
 };
 
@@ -287,6 +284,18 @@ export async function fetchServerInfo(): Promise<ServerInfo> {
   const res = await apiFetch(`/v1/info`);
   if (!res.ok) throw new Error(`Failed to fetch server info: ${res.status}`);
   return res.json();
+}
+
+/** The active brain + local model wiring, for an error report's Diagnostics section. */
+export async function fetchUltronDiagnostics(): Promise<Record<string, unknown> | null> {
+  try {
+    const res = await apiFetch('/v1/ultron/diagnostics');
+    if (!res.ok) return null;
+    const data: unknown = await res.json();
+    return data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+  } catch {
+    return null; // a report must never fail because the diagnostics call did
+  }
 }
 
 export async function checkHealth(): Promise<boolean> {
