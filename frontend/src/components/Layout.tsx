@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Outlet, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { ApprovalBell } from './ApprovalBell';
+import { GlobalAiCopilot } from './GlobalAiCopilot';
 import { Sidebar } from './Sidebar/Sidebar';
 import { SystemPulse } from './SystemPulse';
 import { useAppStore } from '../lib/store';
@@ -96,6 +97,7 @@ export function Layout() {
             <Outlet />
           </div>
         </main>
+        <GlobalAiCopilot />
       </div>
     </div>
   );

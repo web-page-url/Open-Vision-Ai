@@ -8,6 +8,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
 import { Toaster } from './components/ui/sonner';
 import { useAppStore } from './lib/store';
+import { useCopilotStore } from './lib/copilotStore';
 import { applyThemeToDocument, sanitizeThemePreset, subscribeSystemTheme } from './lib/themes';
 import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
@@ -201,6 +202,14 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key === 'i') {
         e.preventDefault();
         toggleSystemPanel();
+      }
+      if (
+        ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === '.') ||
+        (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'a')
+      ) {
+        if (window.location.pathname.startsWith('/ultron')) return;
+        e.preventDefault();
+        useCopilotStore.getState().toggleOpen();
       }
     };
     window.addEventListener('keydown', handleKeyDown);

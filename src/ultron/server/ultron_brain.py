@@ -2962,6 +2962,8 @@ class _ReplyRequest(BaseModel):
     image: str | None = Field(None, max_length=3_000_000)
     # Heard rather than typed: answering a pending action then needs a voice match.
     spoken: bool = False
+    # Optional lightweight UI screen context from the global right-side AI copilot drawer.
+    context: dict[str, Any] | None = None
 
 
 # A status frame in the reply stream: ASCII record separator, one JSON line.

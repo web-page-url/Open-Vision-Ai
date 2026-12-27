@@ -701,6 +701,11 @@ export const daypilotApi = {
       method: 'POST',
     }),
 
+  undoLastAction: () =>
+    dpFetch<{ undone: boolean; summary?: string }>('/undo', {
+      method: 'POST',
+    }),
+
   getCoachHistory: (limit = 40) =>
     dpFetch<{ messages: CoachChatMessage[] }>(`/coach/history?limit=${limit}`),
 
