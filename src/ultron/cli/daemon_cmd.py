@@ -56,7 +56,7 @@ def _linux_process_identity(pid: int) -> dict | None:
 
 
 def _read_pid_identity() -> dict:
-    """Read the optional Linux identity sidecar, preserving legacy PID files."""
+    """Read the optional process identity sidecar, preserving legacy PID files."""
     try:
         identity = json.loads(_PID_FILE.with_suffix(".identity.json").read_text())
     except (OSError, ValueError):
@@ -65,13 +65,21 @@ def _read_pid_identity() -> dict:
         not isinstance(identity, dict)
         or type(identity.get("pid")) is not int
         or identity["pid"] <= 0
-        or type(identity.get("start_ticks")) is not int
-        or identity["start_ticks"] < 0
-        or not isinstance(identity.get("boot_id"), str)
-        or not identity["boot_id"]
     ):
         return {}
-    return identity
+    if (
+        type(identity.get("start_ticks")) is int
+        and identity["start_ticks"] >= 0
+        and isinstance(identity.get("boot_id"), str)
+        and identity["boot_id"]
+    ):
+        return identity
+    if (
+        type(identity.get("creation_time")) is int
+        and identity["creation_time"] > 0
+    ):
+        return identity
+    return {}
 
 
 def _legacy_cli_args(argv: list[str]) -> list[str] | None:
@@ -80,6 +88,8 @@ def _legacy_cli_args(argv: list[str]) -> list[str] | None:
     if not argv:
         return None
     executable = Path(argv[0]).name
+    if sys.platform == "win32":
+        executable = executable.lower()
     if executable in entry_points:
         return argv[1:]
     if not re.fullmatch(
@@ -122,9 +132,28 @@ def _legacy_cli_args(argv: list[str]) -> list[str] | None:
         index += 1
     # The first positional argument is the script. Never look beyond it for
     # -m: those tokens belong to that script, not the Python interpreter.
-    if index < len(argv) and Path(argv[index]).name in entry_points:
-        return argv[index + 1 :]
+    if index < len(argv):
+        script_name = Path(argv[index]).name
+        if sys.platform == "win32":
+            script_name = script_name.lower()
+        if script_name in entry_points:
+            return argv[index + 1 :]
     return None
+
+
+def _is_daemon_cli_command(argv: list[str], *, allow_start: bool = False) -> bool:
+    """Return True when *argv* launches an Ultron daemon (or its starter)."""
+    command = _legacy_cli_args(argv)
+    if command is None:
+        return False
+    # These are the CLI's global boolean options. Help/version and unknown
+    # options do not launch a server, even when followed by the word serve.
+    while command and command[0] in {"--verbose", "--quiet", "--pick-model"}:
+        command = command[1:]
+    if command and command[0] == "--":
+        command = command[1:]
+    allowed = {"serve", "start"} if allow_start else {"serve"}
+    return bool(command) and command[0] in allowed
 
 
 def _legacy_linux_daemon(pid: int) -> bool | None:
@@ -138,22 +167,142 @@ def _legacy_linux_daemon(pid: int) -> bool | None:
     # Empty option values still occupy an argument; dropping them shifts the
     # execution boundary and can make a script's own -m look like Python's.
     argv = [os.fsdecode(arg) for arg in arguments]
-    command = _legacy_cli_args(argv)
-    if command is None:
-        return False
-    # These are the CLI's global boolean options. Help/version and unknown
-    # options do not launch a server, even when followed by the word serve.
-    while command and command[0] in {"--verbose", "--quiet", "--pick-model"}:
-        command = command[1:]
-    if command and command[0] == "--":
-        command = command[1:]
-    return bool(command) and command[0] == "serve"
+    return _is_daemon_cli_command(argv)
+
+
+def _windows_process_identity(pid: int) -> dict | None:
+    """Read a Windows process creation timestamp (100-ns FILETIME ticks)."""
+    if sys.platform != "win32" or os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    process_query_limited_information = 0x1000
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.GetProcessTimes.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+    ]
+    kernel32.GetProcessTimes.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    if not handle:
+        return None
+    try:
+        creation = wintypes.FILETIME()
+        exit_t = wintypes.FILETIME()
+        kernel_t = wintypes.FILETIME()
+        user_t = wintypes.FILETIME()
+        if not kernel32.GetProcessTimes(
+            handle,
+            ctypes.byref(creation),
+            ctypes.byref(exit_t),
+            ctypes.byref(kernel_t),
+            ctypes.byref(user_t),
+        ):
+            return None
+        ticks = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
+        if ticks <= 0:
+            return None
+        return {"pid": pid, "creation_time": ticks}
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _process_identity(pid: int) -> dict | None:
+    if sys.platform == "linux":
+        return _linux_process_identity(pid)
+    if sys.platform == "win32":
+        return _windows_process_identity(pid)
+    return None
+
+
+def _windows_daemon_alive(pid: int) -> bool | None:
+    """Verify that a live Windows PID is actually our registered daemon process.
+
+    Windows recycles PIDs aggressively across reboots and crashes. If a stale
+    ``server.pid`` now points to a protected SYSTEM service (``ERROR_ACCESS_DENIED``),
+    a different process instance (mismatched ``creation_time``), or an unrelated
+    user process (e.g. Chrome/Explorer), return ``False`` so a new Ultron server
+    can start cleanly instead of failing with
+    ``Another server is already registered``.
+
+    Returns ``None`` when the OS check is inconclusive (e.g. synthetic PIDs in
+    unit tests that monkeypatch ``_pid_alive``).
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    error_access_denied = 5
+    error_invalid_parameter = 87
+    process_query_limited_information = 0x1000
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    if not handle:
+        err = ctypes.get_last_error()
+        if err == error_access_denied:
+            # A process owned by SYSTEM or another elevated security context
+            # cannot be this user's Ultron server.
+            return False
+        if err == error_invalid_parameter:
+            # Only reachable if _pid_alive was mocked for a non-existent PID.
+            return None
+        return None
+    kernel32.CloseHandle(handle)
+
+    current = _windows_process_identity(pid)
+    recorded = _read_pid_identity()
+    if recorded.get("pid") == pid and "creation_time" in recorded:
+        return current == recorded if current is not None else True
+
+    try:
+        import psutil
+
+        argv = psutil.Process(pid).cmdline()
+    except ImportError:
+        return None
+    except Exception as exc:
+        if type(exc).__name__ in {"NoSuchProcess", "AccessDenied"}:
+            return False
+        return None
+
+    if not argv:
+        return None
+    state = _read_state()
+    allow_start = state.get("pid") == pid and state.get("ready") is False
+    is_daemon = _is_daemon_cli_command(argv, allow_start=allow_start)
+    if is_daemon and current is not None:
+        try:
+            secure_write_json(_PID_FILE.with_suffix(".identity.json"), current)
+        except OSError:
+            pass
+    return is_daemon
 
 
 def _registered_pid_alive(pid: int) -> bool:
-    """Reject reused Linux PIDs without comparing mutable wall-clock times."""
+    """Reject reused PIDs without comparing mutable wall-clock times."""
     if not _pid_alive(pid):
         return False
+    if sys.platform == "win32":
+        win_alive = _windows_daemon_alive(pid)
+        if win_alive is not None:
+            return win_alive
+        return True
     if sys.platform != "linux":
         return True
     current = _linux_process_identity(pid)
@@ -289,7 +438,7 @@ def _write_pid_unlocked(
     if existing is not None and existing != pid and _registered_pid_alive(existing):
         if not (ready and same_launch and current.get("ready") is False):
             raise RuntimeError(f"Another server is already registered (PID {existing})")
-    identity = _linux_process_identity(pid)
+    identity = _process_identity(pid)
     if identity is not None:
         secure_write_json(_PID_FILE.with_suffix(".identity.json"), identity)
     else:

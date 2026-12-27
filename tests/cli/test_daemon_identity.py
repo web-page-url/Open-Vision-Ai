@@ -267,3 +267,54 @@ def test_corrupt_identity_uses_legacy_verification(linux_process, identity):
     linux_process["argv"] = ["/usr/bin/sleep", "100"]
 
     assert daemon_cmd._read_pid() is None
+
+
+def test_windows_recycled_pid_allows_new_server_registration(tmp_path, monkeypatch):
+    """A stale Windows server.pid reused by another process must not block startup."""
+    monkeypatch.setattr(daemon_cmd, "_PID_FILE", tmp_path / "server.pid")
+    monkeypatch.setattr(daemon_cmd, "_STATE_FILE", tmp_path / "server.json")
+    monkeypatch.setattr(daemon_cmd, "DEFAULT_CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(daemon_cmd.sys, "platform", "win32")
+    monkeypatch.setattr(daemon_cmd, "_pid_alive", lambda pid: True)
+    monkeypatch.setattr(
+        daemon_cmd, "_windows_daemon_alive", lambda pid: pid != 4516
+    )
+
+    (tmp_path / "server.pid").write_text("4516")
+    (tmp_path / "server.json").write_text(
+        json.dumps({"pid": 4516, "host": "127.0.0.1", "port": 8000})
+    )
+
+    assert daemon_cmd._read_pid() is None
+    assert not (tmp_path / "server.pid").exists()
+
+    daemon_cmd.record_server_state(9876, "127.0.0.1", 8000)
+    assert daemon_cmd._read_pid() == 9876
+
+
+def test_windows_is_daemon_cli_command_case_insensitive(monkeypatch):
+    monkeypatch.setattr(daemon_cmd.sys, "platform", "win32")
+    assert daemon_cmd._is_daemon_cli_command(
+        [
+            r"C:\Repo\.venv\Scripts\Python.EXE",
+            "-m",
+            "ultron.cli",
+            "serve",
+            "--port",
+            "8000",
+        ]
+    )
+    assert daemon_cmd._is_daemon_cli_command(
+        [r"C:\Repo\.venv\Scripts\ULTRON.EXE", "serve"]
+    )
+    assert not daemon_cmd._is_daemon_cli_command(
+        [r"C:\Program Files\Google\Chrome\Application\chrome.exe", "--type=renderer"]
+    )
+    assert daemon_cmd._is_daemon_cli_command(
+        [r"C:\Repo\.venv\Scripts\python.exe", "-m", "ultron.cli", "start"],
+        allow_start=True,
+    )
+    assert not daemon_cmd._is_daemon_cli_command(
+        [r"C:\Repo\.venv\Scripts\python.exe", "-m", "ultron.cli", "start"],
+        allow_start=False,
+    )
