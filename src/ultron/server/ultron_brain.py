@@ -1431,15 +1431,27 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
             from ultron.daypilot.brain_bridge import daypilot_tool_dispatch
 
             dp_res = daypilot_tool_dispatch(name, args, egress="cloud")
-            if name in ("daypilot_propose_action", "daypilot_propose_day_plan") and dp_res.get("action_id"):
+            if (
+                name
+                in (
+                    "daypilot_propose_action",
+                    "daypilot_propose_day_plan",
+                    "daypilot_prepare_best_day",
+                    "daypilot_add_item",
+                    "daypilot_remove_item",
+                )
+                and dp_res.get("action_id")
+            ):
                 _DRAFTS[conv] = {
                     "kind": "daypilot",
                     "action_id": dp_res["action_id"],
                     "action": dp_res,
                     "say": (
-                        f"DayPilot plan ready: {dp_res['summary']}. "
+                        str(dp_res["spoken_preview"])
+                        if dp_res.get("spoken_preview")
+                        else f"DayPilot plan ready: {dp_res['summary']}. "
                         "Say yes to apply, or cancel to dismiss."
-                        if name == "daypilot_propose_day_plan"
+                        if name in ("daypilot_propose_day_plan", "daypilot_prepare_best_day")
                         else f"DayPilot action ready: {dp_res['summary']}. "
                         "Say yes to apply, or cancel to dismiss."
                     ),
@@ -1643,6 +1655,25 @@ def _approved(conv: str, draft: dict[str, Any], last: str) -> str | None:
                     )
                     return f"Done. Applied {summary} ({created_n} blocks scheduled)."
                 applied = dp_repo.apply_pending_action(aid)
+                from ultron.daypilot.brain_bridge import record_voice_undo
+
+                res_map = applied.result or {}
+                if isinstance(res_map.get("block"), dict) and res_map["block"].get("id"):
+                    record_voice_undo(
+                        {
+                            "kind": "created_block",
+                            "block_id": res_map["block"]["id"],
+                            "title": res_map["block"].get("title", ""),
+                        }
+                    )
+                elif isinstance(res_map.get("task"), dict) and res_map["task"].get("id"):
+                    record_voice_undo(
+                        {
+                            "kind": "created_task",
+                            "task_id": res_map["task"]["id"],
+                            "title": res_map["task"].get("title", ""),
+                        }
+                    )
                 log_action(
                     conv, "approved:daypilot", {"action_id": aid}, applied.summary
                 )
@@ -2671,11 +2702,18 @@ def _reply_events_raw(
         )
 
         if is_daypilot_query(last):
+            dp_hint = (
+                "DayPilot is the user's primary calendar, task, goal, habit, and day "
+                "planner. Use daypilot_* tools (daypilot_day_snapshot, "
+                "daypilot_calendar_range, daypilot_prepare_best_day, daypilot_add_item, "
+                "daypilot_quick_reschedule, daypilot_complete_task) rather than legacy "
+                "iCal tools."
+            )
             dp_ctx = build_daypilot_context_for_brain(
                 egress="local" if local_only else "cloud"
             )
-            if dp_ctx:
-                live = f"{live}\n\n{dp_ctx}" if live else dp_ctx
+            extra = f"{dp_hint}\n\n{dp_ctx}" if dp_ctx else dp_hint
+            live = f"{live}\n\n{extra}" if live else extra
     except Exception:
         logger.debug("daypilot brain bridge skipped", exc_info=True)
     if live and not re.search(r'Tool failed|"error"|:\n\[\]$', live):

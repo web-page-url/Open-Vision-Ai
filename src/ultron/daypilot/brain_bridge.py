@@ -92,6 +92,20 @@ def apply_last_voice_undo(*, repo: DayPilotRepo | None = None) -> dict[str, Any]
                 f"{_fmt_hhmm(updated.start_min)}-{_fmt_hhmm(updated.end_min)}."
             ),
         }
+    if kind == "created_block":
+        r.delete_block(str(entry["block_id"]))
+        return {
+            "undone": True,
+            "kind": kind,
+            "summary": f"Removed newly added block '{entry.get('title', '')}'.",
+        }
+    if kind == "created_task":
+        r.delete_task(str(entry["task_id"]))
+        return {
+            "undone": True,
+            "kind": kind,
+            "summary": f"Removed newly added task '{entry.get('title', '')}'.",
+        }
     return {"undone": False, "reason": f"Unsupported undo kind: {kind}"}
 
 
@@ -132,8 +146,12 @@ _DP_QUERY_RE = re.compile(
     r"youtube pipeline|channel a|channel b|heavy workday|light evening|"
     r"10[- ]?min(?:ute)? restart|weekly plan|commitments|sleep target|"
     r"friction radar|what should i work on|plan my day|perfect day|"
+    r"prepare my best day|plan my best day|build my best day|best day|"
     r"what did i do yesterday|plan tomorrow|schedule tomorrow|"
-    r"my calendar|free slots|reschedule my"
+    r"my calendar|in my calendar|on my calendar|my schedule|on my schedule|"
+    r"free slots|free time|am i free|reschedule my|"
+    r"add to my calendar|put on my calendar|schedule a |add a task|"
+    r"add a commitment|add a goal|add a habit|youtube idea"
     r")\b",
     re.I,
 )
@@ -151,6 +169,9 @@ DAYPILOT_TOOL_NAMES = frozenset(
         "daypilot_focus_control",
         "daypilot_quick_reschedule",
         "daypilot_complete_task",
+        "daypilot_prepare_best_day",
+        "daypilot_add_item",
+        "daypilot_remove_item",
     }
 )
 
@@ -346,6 +367,112 @@ DAYPILOT_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "daypilot_prepare_best_day",
+            "description": (
+                "Generate a conflict-free 'Best Day' schedule for today, tomorrow, "
+                "or a specific date around existing blocks, tasks, and sleep window. "
+                "Returns an approval-gated plan ready to apply when the user says yes."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "date_ref": {
+                        "type": "string",
+                        "description": "today, tomorrow, weekday, or YYYY-MM-DD.",
+                    },
+                    "focus_goal": {
+                        "type": "string",
+                        "description": "Optional priority goal for the day.",
+                    },
+                    "heavy_workday": {"type": "boolean"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "daypilot_add_item",
+            "description": (
+                "Add any item to DayPilot with natural date/time strings: "
+                "calendar_block, task, commitment, goal, habit, video, or learning. "
+                "Validates overlaps and creates an approval-gated PendingAction."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "enum": [
+                            "calendar_block",
+                            "task",
+                            "commitment",
+                            "goal",
+                            "habit",
+                            "video",
+                            "learning",
+                        ],
+                    },
+                    "title": {"type": "string"},
+                    "date": {
+                        "type": "string",
+                        "description": "today, tomorrow, weekday, or YYYY-MM-DD.",
+                    },
+                    "start_time": {
+                        "type": "string",
+                        "description": "e.g. '6 PM', '14:30', 'morning'.",
+                    },
+                    "end_time": {
+                        "type": "string",
+                        "description": "e.g. '7 PM', '15:30'.",
+                    },
+                    "duration_min": {"type": "integer"},
+                    "pillar": {"type": "string", "enum": ["life", "youtube", "office"]},
+                    "category": {
+                        "type": "string",
+                        "enum": [
+                            "life",
+                            "youtube",
+                            "office",
+                            "commitment",
+                            "anchor",
+                            "buffer",
+                        ],
+                    },
+                    "priority": {
+                        "type": "string",
+                        "enum": ["frog", "core", "normal", "backlog"],
+                    },
+                    "notes": {"type": "string"},
+                    "channel_id": {"type": "string"},
+                },
+                "required": ["target", "title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "daypilot_remove_item",
+            "description": (
+                "Propose removing an unambiguous DayPilot calendar_block or task "
+                "by ID or title (requires user confirmation)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {"type": "string", "enum": ["calendar_block", "task"]},
+                    "id_or_title": {"type": "string"},
+                    "date": {"type": "string"},
+                },
+                "required": ["target", "id_or_title"],
+            },
+        },
+    },
 ]
 
 
@@ -524,6 +651,74 @@ def detect_deterministic_voice_shortcut(
             "kind": "undo",
             "spoken": res.get("summary") or res.get("reason") or "Nothing to undo.",
         }
+
+    # Deterministic Calendar Q&A ("what's in my calendar [today|tomorrow|yesterday]")
+    m_cal = re.search(
+        r"\bwhat(?:'s|\s+is)\s+(?:in|on)\s+my\s+(?:calendar|schedule)"
+        r"(?:\s+(?:for\s+)?(today|tomorrow|yesterday))?\b",
+        lower,
+    )
+    if m_cal:
+        from ultron.daypilot.nl_time import parse_natural_date
+
+        date_ref = m_cal.group(1) or "today"
+        target_date = parse_natural_date(date_ref, settings.timezone)
+        blocks = sorted(
+            r.list_blocks(local_date=target_date), key=lambda b: b.start_min
+        )
+        open_tasks = [
+            t
+            for t in r.list_tasks()
+            if t.scheduled_date == target_date and t.status not in ("done", "archived")
+        ]
+        free = _find_free_slots(blocks, min_duration_min=30)
+        parts = []
+        if blocks:
+            blk_str = ", ".join(
+                f"{b.title} ({_fmt_hhmm(b.start_min)}–{_fmt_hhmm(b.end_min)})"
+                for b in blocks[:5]
+            )
+            parts.append(
+                f"For {date_ref} ({target_date}), you have {len(blocks)} calendar "
+                f"block(s): {blk_str}."
+            )
+        else:
+            parts.append(
+                f"Your calendar is completely clear for {date_ref} ({target_date})."
+            )
+        if open_tasks:
+            parts.append(f"You also have {len(open_tasks)} open task(s).")
+        if free:
+            s0, e0 = free[0]
+            parts.append(f"First open window: {_fmt_hhmm(s0)} to {_fmt_hhmm(e0)}.")
+        return {
+            "immediate": True,
+            "kind": "calendar_brief",
+            "spoken": " ".join(parts),
+        }
+
+    # Deterministic "Prepare my best day [for tomorrow]"
+    m_best = re.search(
+        r"\b(?:prepare|plan|build|create)\s+(?:my\s+)?best\s+day"
+        r"(?:\s+(?:for\s+)?(today|tomorrow))?\b",
+        lower,
+    )
+    if m_best:
+        date_ref = m_best.group(1) or "today"
+        plan_res = daypilot_tool_dispatch(
+            "daypilot_prepare_best_day",
+            {"date_ref": date_ref},
+            egress="local",
+            repo=r,
+        )
+        if plan_res.get("action_id"):
+            return {
+                "action_id": plan_res["action_id"],
+                "kind": "day_plan",
+                "summary": plan_res["summary"],
+                "action": plan_res["action"],
+                "spoken": plan_res["spoken_preview"],
+            }
 
     return None
 
@@ -976,6 +1171,342 @@ def daypilot_tool_dispatch(
             "title": updated.title,
             "status": updated.status,
             "undo_available": True,
+        }
+
+    if name == "daypilot_prepare_best_day":
+        from ultron.daypilot.ai_context import extract_and_repair_day_plan
+        from ultron.daypilot.nl_time import parse_natural_date
+
+        date_ref = str(args.get("date_ref") or "today")
+        target_date = parse_natural_date(date_ref, settings.timezone)
+        existing_blocks = r.list_blocks(local_date=target_date)
+        free_slots = _find_free_slots(existing_blocks, min_duration_min=30)
+        open_tasks = [
+            t
+            for t in r.list_tasks()
+            if t.status not in ("done", "archived")
+            and (t.scheduled_date in (None, target_date))
+        ]
+        heavy = (
+            bool(args["heavy_workday"])
+            if "heavy_workday" in args and args["heavy_workday"] is not None
+            else settings.heavy_workday_mode
+        )
+        focus_goal = str(args.get("focus_goal") or "").strip()
+
+        proposed_blocks: list[dict[str, Any]] = []
+        used_titles: set[str] = set()
+        if focus_goal and free_slots:
+            s0, e0 = free_slots[0]
+            dur = min(90, e0 - s0)
+            proposed_blocks.append(
+                {
+                    "local_date": target_date,
+                    "start_min": s0,
+                    "end_min": s0 + dur,
+                    "category": "life",
+                    "title": focus_goal[:120],
+                    "protected": False,
+                }
+            )
+            used_titles.add(focus_goal.lower())
+            rem_start = s0 + dur + 15
+            if e0 - rem_start >= 30:
+                free_slots[0] = (rem_start, e0)
+            else:
+                free_slots = free_slots[1:]
+
+        # Slot top open tasks into remaining free windows
+        ranked = sorted(
+            open_tasks,
+            key=lambda t: (
+                0 if t.is_frog else 1,
+                {"frog": 0, "core": 1, "normal": 2, "backlog": 3}.get(
+                    t.priority_tier, 2
+                ),
+            ),
+        )
+        for task in ranked:
+            if not free_slots or len(proposed_blocks) >= (3 if heavy else 5):
+                break
+            if task.title.lower() in used_titles:
+                continue
+            s0, e0 = free_slots[0]
+            dur = max(30, min(int(task.estimated_min or 45), 90, e0 - s0))
+            cat = (
+                task.pillar
+                if task.pillar in ("office", "youtube", "life")
+                else "life"
+            )
+            proposed_blocks.append(
+                {
+                    "local_date": target_date,
+                    "start_min": s0,
+                    "end_min": s0 + dur,
+                    "category": cat,
+                    "title": task.title[:120],
+                    "task_id": task.id,
+                    "protected": False,
+                }
+            )
+            used_titles.add(task.title.lower())
+            rem_start = s0 + dur + 15
+            if e0 - rem_start >= 30:
+                free_slots[0] = (rem_start, e0)
+            else:
+                free_slots = free_slots[1:]
+
+        # If no open tasks, propose a balanced Deep Work + Recharge starter block
+        if not proposed_blocks and free_slots:
+            s0, e0 = free_slots[0]
+            dur = min(90, e0 - s0)
+            proposed_blocks.append(
+                {
+                    "local_date": target_date,
+                    "start_min": s0,
+                    "end_min": s0 + dur,
+                    "category": "life",
+                    "title": "Deep Focus Sprint",
+                    "protected": False,
+                }
+            )
+
+        plan = extract_and_repair_day_plan(
+            {
+                "local_date": target_date,
+                "rationale": (
+                    f"Best Day plan for {target_date} built around "
+                    f"{len(existing_blocks)} existing block(s)."
+                ),
+                "blocks": proposed_blocks,
+                "new_tasks": [],
+                "task_updates": [],
+            },
+            default_date=target_date,
+            existing_blocks=existing_blocks,
+        )
+        if plan is None or not plan.blocks:
+            return {
+                "ok": False,
+                "error": f"No free 30+ minute slots left on {target_date}.",
+            }
+        summary = f"Best Day Plan for {target_date}: {len(plan.blocks)} block(s)"
+        act = r.create_pending_action("day_plan", summary, plan.model_dump())
+        blk_preview = ", ".join(
+            f"{b.title} ({_fmt_hhmm(b.start_min)}–{_fmt_hhmm(b.end_min)})"
+            for b in plan.blocks[:4]
+        )
+        spoken = (
+            f"I prepared your best day for {date_ref}: {blk_preview}. "
+            "Say yes to apply it to your calendar, or cancel to dismiss."
+        )
+        return {
+            "requires_approval": True,
+            "action_id": act.action_id,
+            "kind": "day_plan",
+            "summary": summary,
+            "spoken_preview": spoken,
+            "blocks": [b.model_dump() for b in plan.blocks],
+            "action": act.model_dump(),
+        }
+
+    if name == "daypilot_add_item":
+        from ultron.daypilot.capacity import validate_no_overlap
+        from ultron.daypilot.nl_time import parse_natural_date, parse_natural_time_range
+
+        target = str(args.get("target") or "").strip().lower()
+        title = str(args.get("title") or "").strip()[:240]
+        if not title:
+            return {"ok": False, "error": "title is required."}
+        target_date = parse_natural_date(args.get("date"), settings.timezone)
+        pillar = str(args.get("pillar") or "life")
+        if pillar not in ("life", "youtube", "office"):
+            pillar = "life"
+        notes = str(args.get("notes") or "")
+
+        if target == "calendar_block":
+            raw_start = args.get("start_time")
+            if not raw_start:
+                free = _find_free_slots(
+                    r.list_blocks(local_date=target_date),
+                    min_duration_min=int(args.get("duration_min") or 60),
+                )
+                if not free:
+                    return {
+                        "ok": False,
+                        "error": f"No free slot available on {target_date}.",
+                    }
+                s_min = free[0][0]
+                e_min = min(free[0][1], s_min + int(args.get("duration_min") or 60))
+            else:
+                try:
+                    s_min, e_min = parse_natural_time_range(
+                        raw_start,
+                        end_time=args.get("end_time"),
+                        duration_min=args.get("duration_min"),
+                    )
+                except ValueError as exc:
+                    return {"ok": False, "error": str(exc)}
+            existing = r.list_blocks(local_date=target_date)
+            conflict = validate_no_overlap(existing, s_min, e_min)
+            if conflict is not None:
+                free = _find_free_slots(existing, min_duration_min=e_min - s_min)
+                return {
+                    "ok": False,
+                    "conflict": conflict.message,
+                    "suggested_free_slots": [
+                        {"start": _fmt_hhmm(s), "end": _fmt_hhmm(e)}
+                        for s, e in free[:3]
+                    ],
+                }
+            cat = str(args.get("category") or pillar)
+            if cat not in (
+                "office",
+                "youtube",
+                "life",
+                "commitment",
+                "anchor",
+                "buffer",
+            ):
+                cat = "life"
+            payload = {
+                "local_date": target_date,
+                "start_min": s_min,
+                "end_min": e_min,
+                "category": cat,
+                "title": title[:200],
+                "protected": False,
+            }
+            summary = (
+                f"Add '{title}' to {target_date} "
+                f"({_fmt_hhmm(s_min)}–{_fmt_hhmm(e_min)})"
+            )
+            act = r.create_pending_action("create_block", summary, payload)
+        elif target == "task":
+            prio = str(args.get("priority") or "normal")
+            if prio not in ("frog", "core", "normal", "backlog"):
+                prio = "normal"
+            payload = {
+                "title": title,
+                "notes": notes,
+                "pillar": pillar,
+                "priority_tier": prio,
+                "is_frog": prio == "frog",
+                "scheduled_date": target_date,
+                "estimated_min": max(2, min(480, int(args.get("duration_min") or 30))),
+            }
+            summary = f"Add task '{title}' for {target_date}"
+            act = r.create_pending_action("create_task", summary, payload)
+        elif target == "commitment":
+            payload = {
+                "title": title,
+                "category": "family",
+                "due_date": target_date,
+                "notes": notes,
+            }
+            summary = f"Add commitment '{title}' due {target_date}"
+            act = r.create_pending_action("create_commitment", summary, payload)
+        elif target == "goal":
+            area_map = {"office": "career", "youtube": "youtube_ai", "life": "learning"}
+            payload = {
+                "area": area_map.get(pillar, "learning"),
+                "title": title,
+                "target_date": target_date,
+            }
+            summary = f"Add goal '{title}'"
+            act = r.create_pending_action("create_goal", summary, payload)
+        elif target == "habit":
+            payload = {
+                "title": title[:120],
+                "target_min": max(1, min(240, int(args.get("duration_min") or 15))),
+            }
+            summary = f"Add daily habit '{title}'"
+            act = r.create_pending_action("create_habit", summary, payload)
+        elif target == "video":
+            channels = r.list_channels()
+            ch_id = str(
+                args.get("channel_id")
+                or (channels[0].id if channels else "channel_a")
+            )
+            payload = {
+                "channel_id": ch_id,
+                "title": title,
+                "stage": "idea",
+            }
+            summary = f"Add YouTube video idea '{title}'"
+            act = r.create_pending_action("create_video", summary, payload)
+        elif target == "learning":
+            payload = {"topic": title, "notes": notes, "status": "queued"}
+            summary = f"Add learning item '{title}'"
+            act = r.create_pending_action("create_learning", summary, payload)
+        else:
+            return {"ok": False, "error": f"Unsupported target: {target}"}
+
+        return {
+            "requires_approval": True,
+            "action_id": act.action_id,
+            "kind": act.kind,
+            "summary": act.summary,
+            "status": act.status,
+            "action": act.model_dump(),
+        }
+
+    if name == "daypilot_remove_item":
+        from ultron.daypilot.nl_time import parse_natural_date
+
+        target = str(args.get("target") or "").strip().lower()
+        q = str(args.get("id_or_title") or "").strip()
+        if not q:
+            return {"ok": False, "error": "id_or_title is required."}
+        q_low = q.lower()
+        if target == "calendar_block":
+            target_date = parse_natural_date(args.get("date"), settings.timezone)
+            blocks = r.list_blocks(local_date=target_date)
+            matches = [b for b in blocks if b.id == q or q_low in b.title.lower()]
+            if not matches:
+                return {
+                    "ok": False,
+                    "error": f"No block matching '{q}' on {target_date}.",
+                }
+            if len(matches) > 1:
+                return {
+                    "ok": False,
+                    "ambiguous": True,
+                    "candidates": [b.title for b in matches[:5]],
+                }
+            blk = matches[0]
+            summary = (
+                f"Remove block '{blk.title}' ({_fmt_hhmm(blk.start_min)}–"
+                f"{_fmt_hhmm(blk.end_min)})"
+            )
+            act = r.create_pending_action(
+                "delete_block", summary, {"block_id": blk.id}
+            )
+        elif target == "task":
+            tasks = [t for t in r.list_tasks() if t.status != "archived"]
+            matches = [t for t in tasks if t.id == q or q_low in t.title.lower()]
+            if not matches:
+                return {"ok": False, "error": f"No task matching '{q}'."}
+            if len(matches) > 1:
+                return {
+                    "ok": False,
+                    "ambiguous": True,
+                    "candidates": [t.title for t in matches[:5]],
+                }
+            tsk = matches[0]
+            summary = f"Remove task '{tsk.title}'"
+            act = r.create_pending_action(
+                "delete_task", summary, {"task_id": tsk.id}
+            )
+        else:
+            return {"ok": False, "error": f"Unsupported target: {target}"}
+        return {
+            "requires_approval": True,
+            "action_id": act.action_id,
+            "kind": act.kind,
+            "summary": act.summary,
+            "status": act.status,
+            "action": act.model_dump(),
         }
 
     return {"error": f"Unknown DayPilot tool: {name}"}

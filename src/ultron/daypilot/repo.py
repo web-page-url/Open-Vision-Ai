@@ -2445,6 +2445,27 @@ class SQLiteDayPilotRepo:
             elif kind == "log_energy":
                 elog = self.upsert_energy_log(EnergyLog(**p), user_id=user_id)
                 result = {"energy": elog.model_dump()}
+            elif kind == "create_commitment":
+                cm = self.create_commitment(CommitmentCreate(**p), user_id=user_id)
+                result = {"commitment": cm.model_dump()}
+            elif kind == "create_goal":
+                g = self.create_goal(GoalCreate(**p), user_id=user_id)
+                result = {"goal": g.model_dump()}
+            elif kind == "create_habit":
+                h = self.create_habit(HabitCreate(**p), user_id=user_id)
+                result = {"habit": h.model_dump()}
+            elif kind == "create_video":
+                v = self.create_video(VideoProjectCreate(**p), user_id=user_id)
+                result = {"video": v.model_dump()}
+            elif kind == "create_learning":
+                item = self.create_learning(LearningItemCreate(**p), user_id=user_id)
+                result = {"learning": item.model_dump()}
+            elif kind == "delete_block":
+                deleted = self.delete_block(str(p["block_id"]), user_id=user_id)
+                result = {"deleted": deleted, "block_id": str(p["block_id"])}
+            elif kind == "delete_task":
+                deleted = self.delete_task(str(p["task_id"]), user_id=user_id)
+                result = {"deleted": deleted, "task_id": str(p["task_id"])}
             else:
                 raise ValueError(f"Unsupported action kind: {kind}")
 
