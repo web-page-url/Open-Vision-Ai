@@ -52,6 +52,12 @@ from ultron.personas import (
     suggest_context_persona,
 )
 from ultron.server.cloud_router import _int_env
+from ultron.server.ultron_guard import (
+    _ALLOWED_ORIGINS as _ALLOWED_ORIGINS,
+)
+from ultron.server.ultron_guard import (
+    check_ultron_request as _check,
+)
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
 logger = logging.getLogger(__name__)
@@ -611,7 +617,9 @@ def _modules() -> tuple[Any, ...]:
 def _tools(own_browser: bool = True) -> list[dict[str, Any]]:
     """All tools. Ultron's own browser (browser_*) only once the user asked for it:
     a small model otherwise reaches for it instead of the user's own Edge."""
-    tools = TOOLS + [t for m in _modules() for t in m.TOOLS]
+    from ultron.daypilot.brain_bridge import DAYPILOT_TOOLS
+
+    tools = TOOLS + [t for m in _modules() for t in m.TOOLS] + DAYPILOT_TOOLS
     if own_browser:
         return tools
     return [t for t in tools if not t["function"]["name"].startswith("browser_")]
@@ -968,6 +976,25 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
             return untrusted.format(
                 "weather service", json.dumps(get_weather(args.get("location", "")))
             )
+        if name.startswith("daypilot_"):
+            from ultron.daypilot.brain_bridge import daypilot_tool_dispatch
+
+            dp_res = daypilot_tool_dispatch(name, args, egress="cloud")
+            if name in ("daypilot_propose_action", "daypilot_propose_day_plan") and dp_res.get("action_id"):
+                _DRAFTS[conv] = {
+                    "kind": "daypilot",
+                    "action_id": dp_res["action_id"],
+                    "action": dp_res,
+                    "say": (
+                        f"DayPilot plan ready: {dp_res['summary']}. "
+                        "Say yes to apply, or cancel to dismiss."
+                        if name == "daypilot_propose_day_plan"
+                        else f"DayPilot action ready: {dp_res['summary']}. "
+                        "Say yes to apply, or cancel to dismiss."
+                    ),
+                    "ts": time.time(),
+                }
+            return json.dumps(dp_res)
         mod = next((m for m in _modules() if name in m.NAMES), None)
         if mod is not None:
             result = mod.run(name, args, said)
@@ -1126,7 +1153,7 @@ def _who(addr: str) -> str:
 
 
 def _announce(d: dict[str, Any]) -> str:
-    if d.get("kind") == "pc":
+    if d.get("kind") in ("pc", "daypilot"):
         return d["say"]
     return (
         f"Here's the draft to {_who(d['to'])}. Subject: {d['subject']}. Message: {d['body']} "
@@ -1136,6 +1163,35 @@ def _announce(d: dict[str, Any]) -> str:
 
 def _approved(conv: str, draft: dict[str, Any], last: str) -> str | None:
     """Handle a pending draft/action. Returns the reply, or None to continue normally."""
+    if draft.get("kind") == "daypilot":
+        from ultron.daypilot.repo import get_daypilot_repo
+
+        aid = str(draft.get("action_id", ""))
+        if _YES.match(last):
+            try:
+                dp_repo = get_daypilot_repo()
+                draft_act = draft.get("action") or {}
+                if draft_act.get("kind") == "day_plan":
+                    plan_res = dp_repo.apply_day_plan(aid)
+                    summary = str(draft_act.get("summary") or "Day Plan")
+                    log_action(conv, "approved:daypilot_plan", {"action_id": aid}, summary)
+                    created_n = len(
+                        (plan_res.get("result") or {}).get("created_blocks") or []
+                    )
+                    return f"Done. Applied {summary} ({created_n} blocks scheduled)."
+                applied = dp_repo.apply_pending_action(aid)
+                log_action(conv, "approved:daypilot", {"action_id": aid}, applied.summary)
+                return f"Done. Applied DayPilot action: {applied.summary}."
+            except Exception as exc:
+                logger.warning("DayPilot action %s failed: %s", aid, exc)
+                return f"Couldn't apply that DayPilot action: {exc}"
+        if _NO.match(last):
+            try:
+                get_daypilot_repo().dismiss_pending_action(aid)
+            except Exception:
+                pass
+            return "Okay, dismissed that DayPilot action."
+        return None
     if draft.get("kind") == "pc":
         if _YES.match(last) or _restates(last, draft.get("say", "")):
             mod_name = draft.get("mod", "ultron.server.pc_control")
@@ -1936,6 +1992,24 @@ def _reply_events_raw(
         yield quick
         return
 
+    try:
+        from ultron.daypilot.brain_bridge import detect_deterministic_voice_shortcut
+
+        dp_short = detect_deterministic_voice_shortcut(last)
+        if dp_short is not None:
+            _DRAFTS[conv] = {
+                "kind": "daypilot",
+                "action_id": dp_short["action_id"],
+                "action": dp_short["action"],
+                "say": dp_short["spoken"],
+                "ts": time.time(),
+            }
+            yield {"type": "daypilot_action", "action": dp_short["action"]}
+            yield dp_short["spoken"]
+            return
+    except Exception:
+        logger.debug("daypilot voice shortcut skipped", exc_info=True)
+
     council = parse_council_request(last)
     if council is not None:
         pids, topic = council
@@ -2003,6 +2077,20 @@ def _reply_events_raw(
     except Exception:  # live data is a bonus; never block the answer
         logger.exception("ultron prefetch failed")
         live = None
+    try:
+        from ultron.daypilot.brain_bridge import (
+            build_daypilot_context_for_brain,
+            is_daypilot_query,
+        )
+
+        if is_daypilot_query(last):
+            dp_ctx = build_daypilot_context_for_brain(
+                egress="local" if local_only else "cloud"
+            )
+            if dp_ctx:
+                live = f"{live}\n\n{dp_ctx}" if live else dp_ctx
+    except Exception:
+        logger.debug("daypilot brain bridge skipped", exc_info=True)
     if live and not re.search(r'Tool failed|"error"|:\n\[\]$', live):
         yield {"type": "effort", "level": "normal", "round": 0}
         logger.warning("ultron prefetch -> %s", live[:160].replace("\n", " "))
@@ -2210,6 +2298,8 @@ def _reply_events_raw(
         if conv in _DRAFTS:
             # Read the draft back from code, not the model: what the user
             # approves is exactly what would be sent (no paraphrased recipient).
+            if _DRAFTS[conv].get("kind") == "daypilot" and _DRAFTS[conv].get("action"):
+                yield {"type": "daypilot_action", "action": _DRAFTS[conv]["action"]}
             yield (" " if shown else "") + _announce(_DRAFTS[conv])
             return
         if conv in _FINAL:
@@ -2256,54 +2346,6 @@ def event_frame(event: dict[str, Any]) -> str:
 
 
 ultron_router = APIRouter()
-
-# CSRF guard (OWASP A01): this endpoint reads mail and can send an approved
-# draft, so a random website the user visits must not be able to drive it with
-# background requests. Browsers always send Origin on cross-site POSTs; only the
-# Ultron UI's origins are accepted, and only as JSON (forces a CORS preflight).
-# The HUD moves off 5173 when another app holds it (the desktop launcher tries
-# 5173-5182), so all of those local ports are the UI's; nothing remote is.
-# A pinned ULTRON_HUD_PORT narrows it to that one port, so another local app's
-# UI (e.g. a dev server on 5173) can't drive Ultron.
-_HUD_PORT = os.environ.get("ULTRON_HUD_PORT", "")
-_HUD_ORIGINS = ",".join(
-    f"http://{h}:{p}"
-    for h in ("127.0.0.1", "localhost")
-    for p in ([int(_HUD_PORT)] if _HUD_PORT.isdigit() else range(5173, 5183))
-)
-_ALLOWED_ORIGINS = {
-    o.strip()
-    for o in os.environ.get("ULTRON_ALLOWED_ORIGINS", _HUD_ORIGINS).split(",")
-    if o.strip()
-} | {
-    "http://tauri.localhost"
-}  # the Android app's webview (any other app is a local program anyway)
-
-
-def _check(request: Request, json_body: bool = False) -> None:
-    """CSRF + DNS-rebinding guard for every Ultron route.
-
-    A foreign Origin is refused (CSRF). The Host header must be this PC:
-    a DNS-rebinding page would send its own domain as Host, and same-origin
-    GETs carry no Origin, so this is what keeps it from reading the action
-    log, reminders or app usage.
-    """
-    origin = request.headers.get("origin")
-    if origin is not None and origin not in _ALLOWED_ORIGINS:
-        raise HTTPException(status_code=403, detail="Origin not allowed")
-    from ultron import owner_lock, phone_link
-
-    # Off this PC: only the paired phone (Tailscale), carrying its key.
-    if not phone_link.is_local(request.headers) and not phone_link.verify(
-        request.headers.get(phone_link.HEADER)
-    ):
-        raise HTTPException(status_code=403, detail="Host not allowed")
-
-    owner_lock.owner_ok.set(owner_lock.verify(request.headers.get("x-ultron-owner")))
-    if json_body and not request.headers.get("content-type", "").lower().startswith(
-        "application/json"
-    ):
-        raise HTTPException(status_code=415, detail="JSON required")
 
 
 @ultron_router.get("/v1/ultron/apps")

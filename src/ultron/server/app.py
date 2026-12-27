@@ -8,7 +8,7 @@ import pathlib
 import threading
 import time
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -484,12 +484,46 @@ def create_app(
     app.include_router(analytics_router)
     from ultron import ultron_voice
     from ultron.server import app_tracker, assistant_tools
+    from ultron.server.daypilot_routes import daypilot_router
     from ultron.server.ultron_brain import ultron_router
 
     app.include_router(ultron_router)
+    app.include_router(daypilot_router)
     ultron_voice.warm()  # first spoken reply otherwise waits on scipy's import
     app_tracker.start()  # Windows app-usage sampler (app names only, local DB)
     assistant_tools.start()  # reminders + daily morning brief
+
+    # Lightweight 60s DayPilot scheduler (daily SQLite backup + reminder dispatch),
+    # disabled under pytest so tests remain completely deterministic.
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        import asyncio
+
+        _dp_task: list[asyncio.Task[None]] = []
+
+        async def _daypilot_loop() -> None:
+            from ultron.daypilot.backup import maybe_run_daily_backup
+            from ultron.daypilot.notifications import materialize_daily_reminders
+            from ultron.daypilot.repo import get_daypilot_repo
+
+            while True:
+                try:
+                    repo = get_daypilot_repo()
+                    await asyncio.to_thread(maybe_run_daily_backup, repo)
+                    await asyncio.to_thread(materialize_daily_reminders, repo)
+                    retention = repo.get_settings().chat_retention_days
+                    await asyncio.to_thread(repo.purge_old_chat_messages, retention)
+                except Exception as exc:
+                    logger.debug("DayPilot scheduler tick skipped: %s", exc)
+                await asyncio.sleep(60)
+
+        @app.on_event("startup")
+        async def _start_daypilot_scheduler() -> None:
+            _dp_task.append(asyncio.create_task(_daypilot_loop()))
+
+        @app.on_event("shutdown")
+        async def _stop_daypilot_scheduler() -> None:
+            for t in _dp_task:
+                t.cancel()
     include_all_routes(app)
 
     # Restore SendBlue channel bindings from database on startup
@@ -569,6 +603,8 @@ def create_app(
         @app.get("/{full_path:path}")
         async def spa_catch_all(full_path: str):
             """Serve static files directly, fall back to index.html for SPA routes."""
+            if full_path in ("v1", "api") or full_path.startswith(("v1/", "api/")):
+                raise HTTPException(status_code=404, detail="Not Found")
             if full_path:
                 candidate = (static_dir / full_path).resolve()
                 # Path traversal prevention

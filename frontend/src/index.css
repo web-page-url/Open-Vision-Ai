@@ -3,6 +3,26 @@
 @import "./styles/shadcn.css";
 @custom-variant dark (&:is(.dark *));
 
+.dp-glass {
+  background: var(--dp-glass-bg);
+  border: 1px solid var(--dp-glass-border);
+  box-shadow: var(--dp-glass-shadow);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.dp-hero-glow {
+  box-shadow: var(--dp-hero-glow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dp-glass,
+  .dp-hero-glow {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
 /*
  * Ultron design tokens.
  * Zinc/slate neutrals, blue accent. Light default, dark via class or system pref.
@@ -65,10 +85,19 @@
     --font-display: 'Chakra Petch', 'Space Grotesk', system-ui, sans-serif;
     --font-hud: 'IBM Plex Mono', 'SF Mono', 'JetBrains Mono', ui-monospace, monospace;
 
+    --dp-glass-bg: rgba(255, 255, 255, 0.78);
+    --dp-glass-border: rgba(15, 23, 42, 0.1);
+    --dp-glass-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.14);
+    --dp-hero-glow: 0 0 0 1px rgba(8, 145, 178, 0.18), 0 14px 36px -14px rgba(8, 145, 178, 0.22);
+
     color-scheme: light;
   }
 
   .dark {
+    --dp-glass-bg: rgba(18, 18, 22, 0.76);
+    --dp-glass-border: rgba(255, 255, 255, 0.1);
+    --dp-glass-shadow: 0 12px 34px -12px rgba(0, 0, 0, 0.55);
+    --dp-hero-glow: 0 0 0 1px rgba(34, 211, 238, 0.2), 0 14px 40px -14px rgba(34, 211, 238, 0.24);
     --color-bg: #0a0a0b;
     --color-bg-secondary: #121214;
     --color-bg-tertiary: #18181b;
@@ -117,6 +146,10 @@
 
   @media (prefers-color-scheme: dark) {
     :root:not(.light) {
+      --dp-glass-bg: rgba(18, 18, 22, 0.78);
+      --dp-glass-border: rgba(255, 255, 255, 0.09);
+      --dp-glass-shadow: 0 12px 34px -12px rgba(0, 0, 0, 0.55);
+      --dp-hero-glow: 0 0 0 1px rgba(34, 211, 238, 0.2), 0 14px 40px -14px rgba(34, 211, 238, 0.24);
       --color-bg: #0a0a0b;
       --color-bg-secondary: #121214;
       --color-bg-tertiary: #18181b;

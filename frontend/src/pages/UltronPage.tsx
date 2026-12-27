@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
-import { useNavigate } from 'react-router';
-import { Check, ChevronDown, Command, Copy, Crosshair, Download, Eye, History, Mic, MicOff, Power, Send, Settings2, Sparkles, Square, Trash2, Upload, Users, Volume2, X } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router';
+import { CalendarCheck2, Check, ChevronDown, Command, Copy, Crosshair, Download, Eye, History, Mic, MicOff, Power, Send, Settings2, Sparkles, Square, Trash2, Upload, Users, Volume2, X } from 'lucide-react';
 import { authHeaders, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, onPhone, saveLink, speakNative, stopNative, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
@@ -15,6 +15,8 @@ import { NeuralOrb } from '../lib/neuralOrb';
 import { UltronTour, VOICE, type TourPersona } from '../components/UltronTour';
 import { CouncilStage } from '../components/CouncilStage';
 import { HudCommandPalette, type PaletteItem } from '../components/HudCommandPalette';
+import { HudFocusPill } from '../components/daypilot/HudFocusPill';
+import { daypilotApi } from '../lib/daypilotApi';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, personaDemoStep, resolveOrbState, splitStatusSegments, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
 import { playPersonaChime, type ChimeSpec } from '../lib/personaAudio';
@@ -1671,6 +1673,27 @@ export function UltronPage() {
   }, [actions, navigate, onCore, showCouncilSetup, showPalette, showRoster, showSettings, shutdown]);
 
   useEffect(() => () => shutdown(), [shutdown]);
+  const routeLocation = useLocation();
+  const councilPresetAppliedRef = useRef(false);
+  useEffect(() => {
+    const st = routeLocation.state as { councilPreset?: { ids?: string[]; topic?: string } } | null;
+    const preset = st?.councilPreset;
+    if (!preset || councilPresetAppliedRef.current || personas.length === 0) return;
+    councilPresetAppliedRef.current = true;
+    const ids = preset.ids && preset.ids.length >= 2 ? preset.ids : ['jarvis', 'friday', 'edith'];
+    const names = ids
+      .map((id) => personas.find((x) => x.id === id)?.name)
+      .filter(Boolean);
+    navigate('/ultron', { replace: true, state: null });
+    if (names.length >= 2) {
+      const joined =
+        names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]}, ${names[1]} and ${names[2]}`;
+      const topic = preset.topic || 'DayPilot Sunday Weekly Review';
+      interrupt();
+      void stopRecorder();
+      void respond(`Debate ${joined} on ${topic}`);
+    }
+  }, [routeLocation.state, personas, navigate, interrupt, stopRecorder, respond]);
   // The setup's sentences start with "Ultron": don't answer them.
   useEffect(() => {
     if (tour !== null) {
@@ -2081,6 +2104,16 @@ export function UltronPage() {
           <button
             type="button"
             className="jv-persona-pill jv-persona-btn"
+            aria-label="Open DayPilot"
+            onClick={() => navigate('/daypilot')}
+            title="Open DayPilot — Today cockpit, Focus timer, Goals & Coach"
+          >
+            <CalendarCheck2 size={15} />
+            <span>DayPilot</span>
+          </button>
+          <button
+            type="button"
+            className="jv-persona-pill jv-persona-btn"
             aria-label="Open Council Setup"
             onClick={() => setShowCouncilSetup(true)}
             title="Start a multi-AI split-screen Council debate"
@@ -2209,6 +2242,9 @@ export function UltronPage() {
           <div className="jv-status" role="status">
             <span className="jv-dot" />
             {statusText}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 6 }}>
+            <HudFocusPill />
           </div>
           <div className="jv-mode-pills">
             {!onPhone() && (
@@ -3002,6 +3038,58 @@ export function UltronPage() {
               hint: 'Multi-AI split-screen debate',
               keywords: 'council debate multi ai split',
               onSelect: () => setShowCouncilSetup(true),
+            },
+            {
+              id: 'dp-open',
+              group: 'DayPilot',
+              label: 'Open DayPilot Today Cockpit',
+              hint: 'Tasks, Top-3, Focus Timer, YouTube Studio & Insights',
+              keywords: 'daypilot today tasks schedule productivity',
+              onSelect: () => navigate('/daypilot'),
+            },
+            {
+              id: 'dp-focus-25',
+              group: 'DayPilot',
+              label: 'Start 25m Focus Timer',
+              hint: 'Launch a timestamp-derived DayPilot deep-focus block',
+              keywords: 'daypilot focus timer pomodoro 25m',
+              onSelect: () => {
+                void daypilotApi
+                  .startFocus({ label: 'Deep Focus (HUD)', target_min: 25 })
+                  .then(() => window.dispatchEvent(new Event('daypilot:refresh')))
+                  .catch(() => undefined);
+              },
+            },
+            {
+              id: 'dp-restart-10',
+              group: 'DayPilot',
+              label: 'Run 10-Minute Restart Protocol',
+              hint: 'Beat procrastination with a 10m micro-sprint on top friction task',
+              keywords: 'daypilot stuck procrastination restart 10m',
+              onSelect: () => {
+                void daypilotApi
+                  .runCoach({ playbook: 'restart_10m' })
+                  .then(async (res) => {
+                    if (res.actions[0]) {
+                      await daypilotApi.applyAction(res.actions[0].action_id);
+                    }
+                    window.dispatchEvent(new Event('daypilot:refresh'));
+                  })
+                  .catch(() => undefined);
+              },
+            },
+            {
+              id: 'dp-heavy',
+              group: 'DayPilot',
+              label: 'Enable Heavy Workday / Light Evening',
+              hint: 'Cap creator ceiling to 90m and protect 22:30 bedtime',
+              keywords: 'daypilot heavy workday tired light evening sleep',
+              onSelect: () => {
+                void daypilotApi
+                  .patchSettings({ heavy_workday_mode: true })
+                  .then(() => window.dispatchEvent(new Event('daypilot:refresh')))
+                  .catch(() => undefined);
+              },
             },
             {
               id: 'act-handsfree',

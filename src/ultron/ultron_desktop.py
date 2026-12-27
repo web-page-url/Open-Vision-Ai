@@ -912,6 +912,33 @@ def _hud_window() -> int:
     return found[0] if found else 0
 
 
+def _launch_app_window(path: str, thread_name: str) -> None:
+    """Open *path* in a standalone Edge app window once the HUD web server is up."""
+
+    def go():
+        # Wait for Ultron's own HUD. Another app (e.g. a different vite site) may hold
+        # the default port, so check the page itself, not just that the port is open.
+        base = HUD.rsplit("/ultron", 1)[0]
+        url = f"{base}{path}"
+        for _ in range(120):
+            env = os.environ.get("ULTRON_HUD_PORT", "")
+            ports = [int(env)] if env.isdigit() else range(5173, 5183)
+            port = next((p for p in ports if _is_hud(p)), None)
+            if port:
+                url = f"http://localhost:{port}{path}"
+                break
+            time.sleep(1)
+        if EDGE:  # fixed exe paths, arg lists, no shell (semgrep false positive)
+            subprocess.Popen(
+                [str(EDGE), f"--app={url}", "--window-size=1280,820"],  # nosemgrep
+                creationflags=NOWIN,
+            )
+        else:
+            webbrowser.open(url)
+
+    threading.Thread(target=go, daemon=True, name=thread_name).start()
+
+
 def open_hud() -> None:
     """Open the HUD in its own app window (no tabs, no address bar) once the web server
     is up, or bring the one already open to the front."""
@@ -924,29 +951,12 @@ def open_hud() -> None:
         user32.SetForegroundWindow(hwnd)
         return
 
-    def go():
-        # Wait for Ultron's own HUD. Another app (e.g. a different vite site) may hold
-        # the default port, so check the page itself, not just that the port is open.
-        url = HUD
-        for _ in range(120):
-            env = os.environ.get("ULTRON_HUD_PORT", "")
-            ports = [int(env)] if env.isdigit() else range(5173, 5183)
-            port = next((p for p in ports if _is_hud(p)), None)
-            if port:
-                url = (
-                    f"http://localhost:{port}/ultron?app=1"  # app=1: the page can float
-                )
-                break
-            time.sleep(1)
-        if EDGE:  # fixed exe paths, arg lists, no shell (semgrep false positive)
-            subprocess.Popen(
-                [str(EDGE), f"--app={url}", "--window-size=1280,820"],  # nosemgrep
-                creationflags=NOWIN,
-            )
-        else:
-            webbrowser.open(url)
+    _launch_app_window("/ultron?app=1", "ultron-open-hud")
 
-    threading.Thread(target=go, daemon=True, name="ultron-open-hud").start()
+
+def open_daypilot() -> None:
+    """Open DayPilot in its own standalone app window (no tabs, no address bar)."""
+    _launch_app_window("/daypilot?app=1", "ultron-open-daypilot")
 
 
 def _hue_angle(rgb: tuple[int, int, int]) -> float:
@@ -1148,6 +1158,7 @@ class Widget:
         self._tk_summon_any = tk.BooleanVar(value=app.summon_any)
         self.menu = tk.Menu(self.win, tearoff=0)
         self.menu.add_command(label="Open HUD", command=open_hud)
+        self.menu.add_command(label="Open DayPilot", command=open_daypilot)
         persona_menu = tk.Menu(self.menu, tearoff=0)
         for item in list_personas():
             persona_menu.add_radiobutton(
@@ -1570,6 +1581,7 @@ class UltronApp:
         ]
         return pystray.Menu(
             Item("Open HUD", lambda *_: open_hud(), default=True),
+            Item("Open DayPilot", lambda *_: open_daypilot()),
             Item("Persona", pystray.Menu(*personas)),
             Item(
                 "Listen for all character names",
@@ -1616,12 +1628,61 @@ class UltronApp:
         self.done = True
         icon.stop()
 
+    def _daypilot_poll(self) -> None:
+        """Poll DayPilot quiet-hours reminders and focus timer completion."""
+        last_rem_check = 0.0
+        notified_focus_ids: set[str] = set()
+        while not self.done:
+            now = time.time()
+            try:
+                if now - last_rem_check >= 60:
+                    last_rem_check = now
+                    r = httpx.get(f"{API}/v1/daypilot/reminders/due", timeout=5)
+                    if r.is_success:
+                        data = r.json()
+                        for rem in data.get("reminders", []):
+                            if self.icon is not None:
+                                self.icon.notify(
+                                    str(rem.get("body", ""))[:250],
+                                    str(rem.get("title", "DayPilot"))[:64],
+                                )
+                            play_persona_chime(self.persona.chime)
+                            try:
+                                httpx.post(
+                                    f"{API}/v1/daypilot/reminders/{rem['id']}/ack",
+                                    timeout=5,
+                                )
+                            except Exception:
+                                pass
+                fr = httpx.get(f"{API}/v1/daypilot/focus", timeout=5)
+                if fr.is_success:
+                    foc = fr.json().get("focus")
+                    if (
+                        foc
+                        and foc.get("status") == "running"
+                        and int(foc.get("remaining_sec", 1)) == 0
+                        and foc["id"] not in notified_focus_ids
+                    ):
+                        notified_focus_ids.add(foc["id"])
+                        if self.icon is not None:
+                            self.icon.notify(
+                                f"Focus sprint complete: {foc.get('label', 'Focus')}",
+                                "DayPilot Focus",
+                            )
+                        play_persona_chime(self.persona.chime)
+            except Exception:
+                pass
+            time.sleep(15)
+
     def _boot(self) -> None:
         self.set_state("starting")
         ensure_services()
         # Online as soon as the brain answers; the voice models keep loading in the background.
         self.set_state("idle")
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
+        threading.Thread(
+            target=self._daypilot_poll, daemon=True, name="ultron-daypilot"
+        ).start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
         play_persona_chime(self.persona.chime)
         self.mouth.say(self.persona.greeting)

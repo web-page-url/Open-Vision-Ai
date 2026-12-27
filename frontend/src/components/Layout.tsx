@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Outlet, useNavigate } from 'react-router';
+import { toast } from 'sonner';
 import { ApprovalBell } from './ApprovalBell';
 import { Sidebar } from './Sidebar/Sidebar';
 import { SystemPulse } from './SystemPulse';
 import { useAppStore } from '../lib/store';
 import { checkHealth } from '../lib/api';
+import { daypilotApi } from '../lib/daypilotApi';
 
 export function Layout() {
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
@@ -18,6 +20,32 @@ export function Layout() {
     window.addEventListener('focus', onFocus);
     return () => {
       clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
+
+  // Global DayPilot quiet-hours reminder poll across every route
+  useEffect(() => {
+    const checkReminders = async () => {
+      try {
+        const res = await daypilotApi.getDueReminders();
+        for (const rem of res.reminders) {
+          toast.info(rem.title, { description: rem.body });
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            new Notification(rem.title, { body: rem.body });
+          }
+          await daypilotApi.ackReminder(rem.id);
+        }
+      } catch {
+        /* ignore when backend unreachable */
+      }
+    };
+    void checkReminders();
+    const id = window.setInterval(() => void checkReminders(), 60000);
+    const onFocus = () => void checkReminders();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(id);
       window.removeEventListener('focus', onFocus);
     };
   }, []);

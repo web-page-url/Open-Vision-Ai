@@ -1,0 +1,556 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+import {
+  CalendarCheck2,
+  CalendarDays,
+  Clapperboard,
+  Target,
+  Activity,
+  Settings2,
+  Sparkles,
+  Loader2,
+  AudioLines,
+  AlertTriangle,
+  RefreshCw,
+  Play,
+  RotateCcw,
+  Clock,
+  Flame,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import {
+  daypilotApi,
+  formatMinHHMM,
+  type TodayPayload,
+} from '../lib/daypilotApi';
+import { TodayCockpit } from '../components/daypilot/TodayCockpit';
+import { CalendarView } from '../components/daypilot/CalendarView';
+import { AiOmnibar } from '../components/daypilot/AiOmnibar';
+import { CoachDock } from '../components/daypilot/CoachDock';
+import { YouTubeStudio } from '../components/daypilot/YouTubeStudio';
+import { GoalsCommitments } from '../components/daypilot/GoalsCommitments';
+import { InsightsPanel } from '../components/daypilot/InsightsPanel';
+import { DayPilotSettings } from '../components/daypilot/DayPilotSettings';
+import { QuickCaptureModal } from '../components/daypilot/QuickCaptureModal';
+
+type TabKey = 'today' | 'calendar' | 'youtube' | 'goals' | 'insights' | 'settings';
+
+const TABS: Array<{ key: TabKey; path: string; label: string; icon: typeof CalendarCheck2 }> = [
+  { key: 'today', path: '/daypilot', label: 'Today Cockpit', icon: CalendarCheck2 },
+  { key: 'calendar', path: '/daypilot/calendar', label: 'Calendar', icon: CalendarDays },
+  { key: 'youtube', path: '/daypilot/youtube', label: 'YouTube Studio', icon: Clapperboard },
+  { key: 'goals', path: '/daypilot/goals', label: 'Goals & Commitments', icon: Target },
+  { key: 'insights', path: '/daypilot/insights', label: 'Insights', icon: Activity },
+  { key: 'settings', path: '/daypilot/settings', label: 'Settings', icon: Settings2 },
+];
+
+function tabFromPath(pathname: string): TabKey {
+  if (pathname.startsWith('/daypilot/calendar')) return 'calendar';
+  if (pathname.startsWith('/daypilot/youtube')) return 'youtube';
+  if (pathname.startsWith('/daypilot/goals')) return 'goals';
+  if (pathname.startsWith('/daypilot/insights')) return 'insights';
+  if (pathname.startsWith('/daypilot/settings')) return 'settings';
+  return 'today';
+}
+
+function localIsoToday(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function addDays(dateStr: string, delta: number): string {
+  const d = new Date(`${dateStr}T00:00:00`);
+  d.setDate(d.getDate() + delta);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function startOfWeekMon(dateStr: string): string {
+  const d = new Date(`${dateStr}T00:00:00`);
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${dd}`;
+}
+
+const SHORT_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+export function DayPilotPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const activeTab = tabFromPath(location.pathname);
+
+  const todayIso = useMemo(() => localIsoToday(), []);
+  const [selectedDate, setSelectedDate] = useState<string>(todayIso);
+  const [todayData, setTodayData] = useState<TodayPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [aiExternalPrompt, setAiExternalPrompt] = useState<string | null>(null);
+  const [startingFocus, setStartingFocus] = useState(false);
+
+  const loadToday = useCallback(async (targetDate?: string) => {
+    const dt = targetDate ?? selectedDate;
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const payload = await daypilotApi.getToday(dt === todayIso ? undefined : dt);
+      setTodayData(payload);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to load DayPilot';
+      setLoadError(message);
+      toast.error(message);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedDate, todayIso]);
+
+  useEffect(() => {
+    void loadToday(selectedDate);
+  }, [loadToday, selectedDate]);
+
+  // Global Quick Capture shortcut inside DayPilot: Ctrl+Shift+K or Alt+Q
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'k') ||
+        (e.altKey && e.key.toLowerCase() === 'q')
+      ) {
+        e.preventDefault();
+        setCaptureOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const handleLoadDemo = async () => {
+    try {
+      await daypilotApi.toggleDemo(true);
+      toast.success('Demo routine loaded (removable anytime in Settings).');
+      await loadToday();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Demo seed failed');
+    }
+  };
+
+  // Momentum Hero calculations
+  const heroStats = useMemo(() => {
+    if (!todayData) {
+      return {
+        pct: 0,
+        doneCount: 0,
+        totalCount: 0,
+        scheduledHrs: '0.0',
+        spotlightLabel: 'Ready to plan your day',
+        spotlightSub: 'Use the AI Omnibar below or press Ctrl+Shift+K',
+        spotlightTaskId: null as string | null,
+        spotlightDur: 25,
+      };
+    }
+    const totalCount = todayData.tasks.length;
+    const doneCount = todayData.tasks.filter((t) => t.status === 'done').length;
+    const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+    const totalBlockMin = todayData.blocks.reduce(
+      (acc, b) => acc + Math.max(0, b.end_min - b.start_min),
+      0,
+    );
+    const scheduledHrs = (totalBlockMin / 60).toFixed(1);
+
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const sortedBlocks = [...todayData.blocks].sort((a, b) => a.start_min - b.start_min);
+    const currentBlock = sortedBlocks.find((b) => nowMin >= b.start_min && nowMin < b.end_min);
+    const nextBlock = sortedBlocks.find((b) => b.start_min > nowMin);
+    const nextTask = todayData.tasks.find((t) => t.status !== 'done' && t.status !== 'archived');
+
+    let spotlightLabel = 'All clear — enjoy your recovery!';
+    let spotlightSub = 'Add a task or ask AI to plan tomorrow';
+    let spotlightTaskId: string | null = null;
+    let spotlightDur = 25;
+
+    if (todayData.focus) {
+      spotlightLabel = `In Focus: ${todayData.focus.label}`;
+      spotlightSub = `Target ${Math.round(todayData.focus.target_sec / 60)}m · Keep momentum`;
+    } else if (currentBlock && selectedDate === todayIso) {
+      spotlightLabel = `NOW · ${currentBlock.title}`;
+      spotlightSub = `${formatMinHHMM(currentBlock.start_min)} – ${formatMinHHMM(currentBlock.end_min)} (${currentBlock.category})`;
+      spotlightTaskId = currentBlock.task_id ?? null;
+      spotlightDur = Math.min(50, Math.max(15, currentBlock.end_min - nowMin));
+    } else if (nextBlock) {
+      spotlightLabel = `NEXT · ${nextBlock.title}`;
+      spotlightSub = `Starts ${formatMinHHMM(nextBlock.start_min)} – ${formatMinHHMM(nextBlock.end_min)}`;
+      spotlightTaskId = nextBlock.task_id ?? null;
+      spotlightDur = Math.min(50, Math.max(15, nextBlock.end_min - nextBlock.start_min));
+    } else if (nextTask) {
+      spotlightLabel = `TOP TASK · ${nextTask.title}`;
+      spotlightSub = `${nextTask.pillar.toUpperCase()} · ${nextTask.estimated_min}m`;
+      spotlightTaskId = nextTask.id;
+      spotlightDur = Math.min(50, Math.max(15, nextTask.estimated_min));
+    }
+
+    return {
+      pct,
+      doneCount,
+      totalCount,
+      scheduledHrs,
+      spotlightLabel,
+      spotlightSub,
+      spotlightTaskId,
+      spotlightDur,
+    };
+  }, [todayData, selectedDate, todayIso]);
+
+  const weekStrip = useMemo(() => {
+    const mon = startOfWeekMon(selectedDate);
+    return Array.from({ length: 7 }, (_, i) => {
+      const dateStr = addDays(mon, i);
+      return {
+        dateStr,
+        dayLabel: SHORT_DAYS[i],
+        dayNum: Number(dateStr.slice(8, 10)),
+        isToday: dateStr === todayIso,
+        isSelected: dateStr === selectedDate,
+      };
+    });
+  }, [selectedDate, todayIso]);
+
+  const handleHeroStartFocus = async () => {
+    setStartingFocus(true);
+    try {
+      await daypilotApi.startFocus({
+        task_id: heroStats.spotlightTaskId ?? undefined,
+        label: heroStats.spotlightLabel.replace(/^(NOW|NEXT|TOP TASK)\s*·\s*/, ''),
+        target_min: heroStats.spotlightDur,
+      });
+      toast.success('Focus sprint started!');
+      await loadToday();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not start focus');
+    } finally {
+      setStartingFocus(false);
+    }
+  };
+
+  const ringRadius = 26;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - heroStats.pct / 100);
+  const showHeroAndAi = (activeTab === 'today' || activeTab === 'calendar') && Boolean(todayData);
+
+  return (
+    <div className="h-full overflow-y-auto px-4 sm:px-6 py-5 space-y-4">
+      <style>{`
+        .dp-hero-card {
+          background: linear-gradient(135deg, color-mix(in srgb, var(--color-accent) 12%, var(--color-bg-secondary)), var(--color-bg-secondary));
+          border: 1px solid color-mix(in srgb, var(--color-accent) 28%, var(--color-border));
+          box-shadow: 0 8px 30px -12px rgba(0, 0, 0, 0.25);
+        }
+        .dp-ring-progress {
+          transition: stroke-dashoffset 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        .dp-cta-glow {
+          box-shadow: 0 0 18px -4px color-mix(in srgb, var(--color-accent) 65%, transparent);
+          transition: transform 0.15s ease, box-shadow 0.2s ease;
+        }
+        .dp-cta-glow:hover {
+          transform: translateY(-1px);
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .dp-ring-progress, .dp-cta-glow {
+            transition: none !important;
+          }
+          .dp-cta-glow:hover {
+            transform: none !important;
+          }
+        }
+      `}</style>
+
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-xl font-bold tracking-tight" style={{ color: 'var(--color-text)' }}>
+              DayPilot
+            </h1>
+            <span
+              className="text-[11px] px-2 py-0.5 rounded-full font-medium"
+              style={{ background: 'rgba(16,185,129,0.14)', color: '#10b981' }}
+            >
+              AI-First · {todayData?.settings.ai_mode ?? 'offline'}
+            </span>
+            {selectedDate !== todayIso && (
+              <button
+                type="button"
+                onClick={() => setSelectedDate(todayIso)}
+                className="inline-flex items-center gap-1 text-[11px] px-2.5 py-0.5 rounded-full font-medium cursor-pointer"
+                style={{
+                  background: 'rgba(245,158,11,0.16)',
+                  color: '#f59e0b',
+                  border: '1px solid rgba(245,158,11,0.35)',
+                }}
+              >
+                <RotateCcw size={11} />
+                Viewing {selectedDate} · Back to Today
+              </button>
+            )}
+          </div>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+            Executive Productivity OS · Innodata Remote + Dual YouTube + Protected Recovery
+          </p>
+        </div>
+
+        <button
+          onClick={() => navigate('/ultron')}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+          style={{
+            background: 'var(--color-bg-secondary)',
+            color: 'var(--color-text)',
+            border: '1px solid var(--color-border)',
+          }}
+        >
+          <AudioLines size={14} style={{ color: 'var(--color-accent)' }} />
+          Voice HUD
+        </button>
+      </div>
+
+      {/* 6-Screen Navigation Tabs */}
+      <div className="flex flex-wrap gap-1.5 border-b pb-3" style={{ borderColor: 'var(--color-border)' }}>
+        {TABS.map(({ key, path, label, icon: Icon }) => {
+          const active = activeTab === key;
+          return (
+            <button
+              key={key}
+              onClick={() => navigate(path)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors"
+              style={{
+                background: active ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
+                color: active ? '#fff' : 'var(--color-text-secondary)',
+                border: '1px solid var(--color-border)',
+              }}
+            >
+              <Icon size={14} />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Live Momentum Hero Banner + 7-Day Mini-Calendar Strip + AI Omnibar */}
+      {showHeroAndAi && todayData && (
+        <div className="space-y-3">
+          <div className="dp-hero-card rounded-2xl p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+            {/* Progress Ring + Metric */}
+            <div className="lg:col-span-3 flex items-center gap-3.5">
+              <div className="relative w-16 h-16 shrink-0">
+                <svg className="w-16 h-16 -rotate-90" viewBox="0 0 64 64">
+                  <circle
+                    cx="32"
+                    cy="32"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="var(--color-border)"
+                    strokeWidth="6"
+                  />
+                  <circle
+                    cx="32"
+                    cy="32"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="var(--color-accent)"
+                    strokeWidth="6"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCircumference}
+                    strokeDashoffset={ringOffset}
+                    className="dp-ring-progress"
+                  />
+                </svg>
+                <div
+                  className="absolute inset-0 flex items-center justify-center text-xs font-bold"
+                  style={{ color: 'var(--color-text)' }}
+                >
+                  {heroStats.pct}%
+                </div>
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--color-accent)' }}>
+                  <Flame size={12} /> Momentum
+                </div>
+                <div className="text-sm font-bold" style={{ color: 'var(--color-text)' }}>
+                  {heroStats.doneCount}/{heroStats.totalCount} Tasks
+                </div>
+                <div className="text-[11px] flex items-center gap-1" style={{ color: 'var(--color-text-secondary)' }}>
+                  <Clock size={11} /> {heroStats.scheduledHrs}h scheduled
+                </div>
+              </div>
+            </div>
+
+            {/* Now / Next Up Spotlight */}
+            <div
+              className="lg:col-span-5 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3"
+              style={{
+                background: 'var(--color-bg)',
+                border: '1px solid var(--color-border)',
+              }}
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold truncate" style={{ color: 'var(--color-text)' }}>
+                  {heroStats.spotlightLabel}
+                </div>
+                <div className="text-[11px] truncate mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                  {heroStats.spotlightSub}
+                </div>
+              </div>
+              {!todayData.focus && (
+                <button
+                  type="button"
+                  disabled={startingFocus}
+                  onClick={() => void handleHeroStartFocus()}
+                  className="dp-cta-glow shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  style={{ background: 'var(--color-accent)', color: '#fff' }}
+                >
+                  <Play size={12} /> Start Focus
+                </button>
+              )}
+            </div>
+
+            {/* 7-Day Mini-Calendar Strip */}
+            <div className="lg:col-span-4 flex items-center justify-between gap-1">
+              {weekStrip.map((d) => (
+                <button
+                  key={d.dateStr}
+                  type="button"
+                  onClick={() => setSelectedDate(d.dateStr)}
+                  className="flex-1 py-1.5 px-1 rounded-xl text-center cursor-pointer transition-colors"
+                  style={{
+                    background: d.isSelected
+                      ? 'var(--color-accent)'
+                      : d.isToday
+                        ? 'color-mix(in srgb, var(--color-accent) 16%, var(--color-bg))'
+                        : 'var(--color-bg)',
+                    color: d.isSelected ? '#fff' : 'var(--color-text)',
+                    border: `1px solid ${d.isSelected ? 'var(--color-accent)' : 'var(--color-border)'}`,
+                  }}
+                >
+                  <div
+                    className="text-[10px] font-medium"
+                    style={{
+                      color: d.isSelected ? 'rgba(255,255,255,0.85)' : 'var(--color-text-secondary)',
+                    }}
+                  >
+                    {d.dayLabel}
+                  </div>
+                  <div className="text-xs font-bold mt-0.5">{d.dayNum}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <AiOmnibar
+            aiMode={todayData.settings.ai_mode}
+            allowCloudCareer={todayData.settings.allow_cloud_career_context}
+            externalPrompt={aiExternalPrompt}
+            onClearExternalPrompt={() => setAiExternalPrompt(null)}
+            onModeChanged={() => void loadToday()}
+            onPlanApplied={() => void loadToday()}
+          />
+        </div>
+      )}
+
+      {/* Empty-state Demo Seed Prompt */}
+      {!loading && todayData && todayData.tasks.length === 0 && todayData.blocks.length === 0 && activeTab === 'today' && (
+        <div
+          className="rounded-xl p-4 flex flex-wrap items-center justify-between gap-3"
+          style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
+        >
+          <div className="flex items-center gap-2.5 text-xs" style={{ color: 'var(--color-text)' }}>
+            <Sparkles size={16} style={{ color: 'var(--color-accent)' }} />
+            <span>
+              Fresh workspace! Load a removable sample weekday schedule (06:15–22:30, Top-3, Dual YouTube) or press <strong>Ctrl+Shift+K</strong> to add your first task.
+            </span>
+          </div>
+          <button
+            onClick={handleLoadDemo}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+            style={{ background: 'var(--color-accent)', color: '#fff' }}
+          >
+            Load Sample Day
+          </button>
+        </div>
+      )}
+
+      {/* Active Screen Content */}
+      {loading && !todayData ? (
+        <div className="flex items-center justify-center py-16 gap-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+          <Loader2 size={16} className="animate-spin" /> Loading DayPilot...
+        </div>
+      ) : !todayData ? (
+        <div
+          className="rounded-xl p-6 max-w-lg mx-auto my-10 space-y-3 text-center"
+          style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
+        >
+          <AlertTriangle size={24} className="mx-auto text-amber-400" />
+          <div className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+            Couldn&apos;t connect to the DayPilot backend
+          </div>
+          <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+            {loadError || 'The DayPilot API did not respond.'}
+          </p>
+          <p className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
+            If Ultron was already running in the background before DayPilot was added, close any running{' '}
+            <code>uvicorn</code> / Python server process and relaunch <code>Start Ultron.cmd</code>.
+          </p>
+          <button
+            type="button"
+            onClick={() => void loadToday()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+            style={{ background: 'var(--color-accent)', color: '#fff' }}
+          >
+            <RefreshCw size={13} /> Retry
+          </button>
+        </div>
+      ) : activeTab === 'today' ? (
+        <TodayCockpit
+          data={todayData}
+          onRefresh={() => void loadToday()}
+          onOpenQuickCapture={() => setCaptureOpen(true)}
+          coachDock={<CoachDock onApplied={() => void loadToday()} />}
+        />
+      ) : activeTab === 'calendar' ? (
+        <CalendarView
+          todayDate={todayIso}
+          selectedDate={selectedDate}
+          onSelectDate={setSelectedDate}
+          onDataChanged={() => void loadToday()}
+          onAskAiForDate={(dateStr) =>
+            setAiExternalPrompt(
+              `Plan my ideal schedule for ${dateStr} around my open tasks, protected anchors, and energy.`,
+            )
+          }
+        />
+      ) : activeTab === 'youtube' ? (
+        <YouTubeStudio onPushedToToday={() => void loadToday()} />
+      ) : activeTab === 'goals' ? (
+        <GoalsCommitments />
+      ) : activeTab === 'insights' ? (
+        <InsightsPanel />
+      ) : (
+        <DayPilotSettings onChanged={() => void loadToday()} />
+      )}
+
+      <QuickCaptureModal
+        open={captureOpen}
+        todayDate={selectedDate}
+        onClose={() => setCaptureOpen(false)}
+        onCaptured={() => void loadToday()}
+      />
+    </div>
+  );
+}
