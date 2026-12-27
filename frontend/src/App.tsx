@@ -14,6 +14,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
 import { Toaster } from './components/ui/sonner';
 import { useAppStore } from './lib/store';
+import { applyThemeToDocument, sanitizeThemePreset, subscribeSystemTheme } from './lib/themes';
 import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
@@ -50,13 +51,30 @@ export default function App() {
   const markOptInModalSeen = useAppStore((s) => s.markOptInModalSeen);
   const savings = useAppStore((s) => s.savings);
 
-  // Apply theme class to <html>
+  // Apply theme preset & polarity to <html>, watch OS changes, and sync across tabs
   useEffect(() => {
-    const root = document.documentElement;
-    root.classList.remove('dark', 'light');
-    if (settings.theme === 'dark') root.classList.add('dark');
-    else if (settings.theme === 'light') root.classList.add('light');
-  }, [settings.theme]);
+    applyThemeToDocument(settings.theme, settings.themePreset);
+    const unsubSystem = subscribeSystemTheme(settings.theme, settings.themePreset);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== 'openjarvis-settings' || !e.newValue) return;
+      try {
+        const parsed = JSON.parse(e.newValue);
+        const nextTheme =
+          parsed?.theme === 'dark' || parsed?.theme === 'light' || parsed?.theme === 'system'
+            ? parsed.theme
+            : settings.theme;
+        const nextPreset = sanitizeThemePreset(parsed?.themePreset);
+        applyThemeToDocument(nextTheme, nextPreset);
+      } catch {
+        // ignore malformed storage updates
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      unsubSystem();
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [settings.theme, settings.themePreset]);
 
   // Sync overlay conversations into the main app
   const importOverlay = useAppStore((s) => s.importOverlayConversation);

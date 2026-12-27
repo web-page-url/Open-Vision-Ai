@@ -19,6 +19,8 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
+import { syncThemeModeChange } from '../lib/themes';
+import { ThemeSwitcher } from '../components/ThemeSwitcher';
 import { authHeaders } from '../lib/api';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
@@ -518,7 +520,10 @@ export function SettingsPage() {
                   return (
                     <button
                       key={opt.value}
-                      onClick={() => { updateSettings({ theme: opt.value }); showSaved(); }}
+                      onClick={() => {
+                        updateSettings(syncThemeModeChange(opt.value, settings.themePreset));
+                        showSaved();
+                      }}
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer"
                       style={{
                         background: isActive ? 'var(--color-surface)' : 'transparent',
@@ -533,6 +538,17 @@ export function SettingsPage() {
                 })}
               </div>
             </SettingRow>
+            <div className="py-3 border-b" style={{ borderColor: 'var(--color-border-subtle)' }}>
+              <div className="mb-2.5">
+                <div className="text-sm font-medium" style={{ color: 'var(--color-text)' }}>
+                  Theme preset
+                </div>
+                <div className="text-xs mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>
+                  Pick a curated palette for Ultron & DayPilot (hover to preview)
+                </div>
+              </div>
+              <ThemeSwitcher variant="grid" onSelect={() => showSaved()} />
+            </div>
             <SettingRow label="Font size">
               <select
                 value={settings.fontSize}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bell, Calendar, Database, Download, Lock, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react';
+import { Bell, Calendar, Database, Download, Lock, Palette, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ThemeSwitcher } from '../ThemeSwitcher';
 import {
   daypilotApi,
   type AIMode,
@@ -128,7 +129,27 @@ export function DayPilotSettings({ onChanged }: DayPilotSettingsProps) {
   };
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+    <div className="space-y-4">
+      {/* Appearance & Themes */}
+      <div
+        className="rounded-xl p-4 space-y-3"
+        style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold flex items-center gap-1.5" style={{ color: 'var(--color-text)' }}>
+              <Palette size={15} style={{ color: 'var(--color-accent)' }} />
+              Appearance & Themes
+            </h3>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+              Switch palettes across DayPilot and Ultron with instant preview and zero-flash persistence.
+            </p>
+          </div>
+        </div>
+        <ThemeSwitcher variant="grid" onSelect={() => toast.success('Theme updated')} />
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
       {/* Left: Schedule, Sleep & AI Privacy */}
       <div className="xl:col-span-6 space-y-4">
         <div
@@ -674,6 +695,7 @@ export function DayPilotSettings({ onChanged }: DayPilotSettingsProps) {
           </div>
         </div>
       </div>
+    </div>
     </div>
   );
 }

@@ -3,8 +3,40 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#070b11" />
+  <meta name="theme-color" content="#0a0a0b" />
   <meta name="description" content="Ultron — on-device AI assistant" />
+  <script>
+    try {
+      var raw = localStorage.getItem('openjarvis-settings');
+      var parsed = raw ? JSON.parse(raw) : {};
+      var map = {
+        'ultron-obsidian': ['dark', '#0a0a0b'],
+        'crimson-iron': ['dark', '#0c090b'],
+        'midnight-gold': ['dark', '#0b0f19'],
+        'nebula-violet': ['dark', '#0c0a18'],
+        'emerald-zen': ['dark', '#09110e'],
+        'arctic-cobalt': ['dark', '#080d1a'],
+        'solar-ember': ['dark', '#100c09'],
+        'cyber-rose': ['dark', '#0e0a12'],
+        'matrix-lime': ['dark', '#080e0a'],
+        'graphite-mono': ['dark', '#09090b'],
+        'studio-light': ['light', '#f8fafc'],
+        'warm-sand': ['light', '#faf7f2']
+      };
+      var preset = parsed && typeof parsed.themePreset === 'string' && map[parsed.themePreset] ? parsed.themePreset : 'system';
+      var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      var polarity = preset !== 'system'
+        ? map[preset][0]
+        : (parsed && parsed.theme === 'dark' ? 'dark' : parsed && parsed.theme === 'light' ? 'light' : (prefersDark ? 'dark' : 'light'));
+      var themeColor = preset !== 'system' ? map[preset][1] : (polarity === 'dark' ? '#0a0a0b' : '#f8fafc');
+      var root = document.documentElement;
+      root.classList.remove('dark', 'light');
+      root.classList.add(polarity);
+      if (preset !== 'system') root.dataset.themePreset = preset;
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', themeColor);
+    } catch (_) {}
+  </script>
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="icon" href="/favicon.ico" />
   <title>Ultron</title>

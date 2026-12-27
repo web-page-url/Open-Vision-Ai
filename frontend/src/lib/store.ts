@@ -17,6 +17,7 @@ import type {
 import type { ManagedAgent } from './api';
 import { isEmbedOnlyModel } from './model-capabilities';
 import { serializeToolCallArguments } from './tool-call';
+import { sanitizeThemePreset, type ThemePresetId } from './themes';
 
 export interface CachedConnector {
   connector_id: string;
@@ -95,6 +96,7 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 interface Settings {
   theme: ThemeMode;
+  themePreset: ThemePresetId;
   apiUrl: string;
   // Local server API key (OPENJARVIS_API_KEY). Sent as a Bearer token on
   // /v1 + /api requests so a key-protected `ultron serve` doesn't 401 the
@@ -115,6 +117,7 @@ interface Settings {
 function loadSettings(): Settings {
   const defaults: Settings = {
     theme: 'system',
+    themePreset: 'system',
     apiUrl: '',
     apiKey: '',
     fontSize: 'default',
@@ -130,7 +133,12 @@ function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return defaults;
-    return { ...defaults, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw);
+    return {
+      ...defaults,
+      ...parsed,
+      themePreset: sanitizeThemePreset(parsed?.themePreset),
+    };
   } catch {
     return defaults;
   }

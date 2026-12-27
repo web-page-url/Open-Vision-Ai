@@ -32,6 +32,7 @@ import { GoalsCommitments } from '../components/daypilot/GoalsCommitments';
 import { InsightsPanel } from '../components/daypilot/InsightsPanel';
 import { DayPilotSettings } from '../components/daypilot/DayPilotSettings';
 import { QuickCaptureModal } from '../components/daypilot/QuickCaptureModal';
+import { ThemeSwitcher } from '../components/ThemeSwitcher';
 
 type TabKey = 'today' | 'calendar' | 'youtube' | 'goals' | 'insights' | 'settings';
 
@@ -307,18 +308,21 @@ export function DayPilotPage() {
           </p>
         </div>
 
-        <button
-          onClick={() => navigate('/ultron')}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
-          style={{
-            background: 'var(--color-bg-secondary)',
-            color: 'var(--color-text)',
-            border: '1px solid var(--color-border)',
-          }}
-        >
-          <AudioLines size={14} style={{ color: 'var(--color-accent)' }} />
-          Voice HUD
-        </button>
+        <div className="flex items-center gap-2">
+          <ThemeSwitcher variant="compact" />
+          <button
+            onClick={() => navigate('/ultron')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+            style={{
+              background: 'var(--color-bg-secondary)',
+              color: 'var(--color-text)',
+              border: '1px solid var(--color-border)',
+            }}
+          >
+            <AudioLines size={14} style={{ color: 'var(--color-accent)' }} />
+            Voice HUD
+          </button>
+        </div>
       </div>
 
       {/* 6-Screen Navigation Tabs */}
@@ -332,7 +336,7 @@ export function DayPilotPage() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors"
               style={{
                 background: active ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
-                color: active ? '#fff' : 'var(--color-text-secondary)',
+                color: active ? 'var(--color-on-accent)' : 'var(--color-text-secondary)',
                 border: '1px solid var(--color-border)',
               }}
             >
@@ -414,7 +418,7 @@ export function DayPilotPage() {
                   disabled={startingFocus}
                   onClick={() => void handleHeroStartFocus()}
                   className="dp-cta-glow shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
-                  style={{ background: 'var(--color-accent)', color: '#fff' }}
+                  style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
                 >
                   <Play size={12} /> Start Focus
                 </button>
@@ -435,14 +439,15 @@ export function DayPilotPage() {
                       : d.isToday
                         ? 'color-mix(in srgb, var(--color-accent) 16%, var(--color-bg))'
                         : 'var(--color-bg)',
-                    color: d.isSelected ? '#fff' : 'var(--color-text)',
+                    color: d.isSelected ? 'var(--color-on-accent)' : 'var(--color-text)',
                     border: `1px solid ${d.isSelected ? 'var(--color-accent)' : 'var(--color-border)'}`,
                   }}
                 >
                   <div
                     className="text-[10px] font-medium"
                     style={{
-                      color: d.isSelected ? 'rgba(255,255,255,0.85)' : 'var(--color-text-secondary)',
+                      color: d.isSelected ? 'var(--color-on-accent)' : 'var(--color-text-secondary)',
+                      opacity: d.isSelected ? 0.85 : 1,
                     }}
                   >
                     {d.dayLabel}
