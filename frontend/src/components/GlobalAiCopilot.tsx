@@ -221,6 +221,14 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
   const [activeFocus, setActiveFocus] = useState<ActiveFocusSummary | null>(null);
   const [nudges, setNudges] = useState<DayPilotNudge[]>([]);
   const [dismissedNudgeIds, setDismissedNudgeIds] = useState<string[]>([]);
+  const [pillDismissed, setPillDismissed] = useState(false);
+
+  // Re-show floating pill whenever Live Voice is re-enabled or drawer opens
+  useEffect(() => {
+    if (open || liveVoiceEnabled) {
+      setPillDismissed(false);
+    }
+  }, [open, liveVoiceEnabled]);
 
   // Poll active DayPilot focus session & proactive schedule nudges
   useEffect(() => {
@@ -288,6 +296,18 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const composerValue = listening && interimTranscript ? interimTranscript : input;
+
+  // Auto-scale the side copilot composer height smoothly up to 220px as text grows
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const maxHeight = 220;
+    const nextHeight = Math.min(Math.max(el.scrollHeight, 36), maxHeight);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden';
+  }, [composerValue, open]);
   const streamAbortRef = useRef<AbortController | null>(null);
   const speechHandleRef = useRef<SpeechPlaybackHandle | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
@@ -862,7 +882,7 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
           aria-label="Open AI Copilot (Ctrl+.)"
           aria-expanded={false}
           title="AI Copilot — Talk or Type (Ctrl+.)"
-          className="fixed right-0 top-1/2 -translate-y-1/2 z-40 flex flex-col items-center justify-center gap-1.5 py-3.5 px-2.5 rounded-l-2xl cursor-pointer transition-all duration-150 hover:pr-3.5 group"
+          className="fixed right-0 bottom-28 z-40 flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-l-2xl cursor-pointer transition-all duration-150 hover:pr-3 group"
           style={{
             background: 'var(--color-bg-secondary)',
             borderTop: '1px solid var(--color-border)',
@@ -915,24 +935,27 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
             color: 'var(--color-text)',
           }}
         >
-          {/* Header (pr-14 leaves clean clearance for the fixed top-right ApprovalBell) */}
+          {/* Header (pr-14 on top row leaves clean clearance for the fixed top-right ApprovalBell) */}
           <div
-            className="flex items-center justify-between gap-2 pl-4 pr-14 py-3 shrink-0"
+            className="shrink-0"
             style={{ borderBottom: '1px solid var(--color-border)' }}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-                style={{
-                  background: 'color-mix(in srgb, var(--color-accent) 16%, transparent)',
-                  color: 'var(--color-accent)',
-                }}
-              >
-                <Sparkles size={16} />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-sm font-semibold truncate">{activePersona} Copilot</span>
+            {/* Row 1: Persona Title + Active Screen + Close */}
+            <div className="flex items-center justify-between gap-2 pl-4 pr-14 pt-3 pb-1.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                  style={{
+                    background: 'color-mix(in srgb, var(--color-accent) 16%, transparent)',
+                    color: 'var(--color-accent)',
+                  }}
+                >
+                  <Sparkles size={16} />
+                </div>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-sm font-semibold whitespace-nowrap">
+                    {activePersona} Copilot
+                  </span>
                   <span
                     className="text-[10px] px-1.5 py-0.5 rounded-md font-medium shrink-0"
                     style={{
@@ -943,116 +966,120 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
                     {screenCtx.screen}
                   </span>
                 </div>
-                <p className="text-[11px] truncate" style={{ color: 'var(--color-text-secondary)' }}>
-                  Talk or type · Ctrl+.
-                </p>
               </div>
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  if (liveVoiceEnabled) {
-                    setLiveVoiceEnabled(false);
-                    stopListening();
-                  } else {
-                    setLiveVoiceEnabled(true);
-                  }
-                }}
-                title={
-                  liveVoiceEnabled
-                    ? 'End continuous Live Voice (Alt+L)'
-                    : 'Start hands-free Live Voice across pages (Alt+L)'
-                }
-                aria-label={liveVoiceEnabled ? 'End Live Voice' : 'Start Live Voice'}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
-                style={{
-                  color: liveVoiceEnabled ? '#fff' : 'var(--color-text-secondary)',
-                  background: liveVoiceEnabled
-                    ? 'var(--color-accent)'
-                    : 'var(--color-bg-tertiary)',
-                }}
-              >
-                <AudioLines size={13} className={liveVoiceEnabled && !liveVoicePaused ? 'animate-pulse' : ''} />
-                <span>Live</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleVoiceReply}
-                title={voiceReplyEnabled ? 'Mute voice replies' : 'Speak replies aloud'}
-                aria-label={voiceReplyEnabled ? 'Mute voice replies' : 'Speak replies aloud'}
-                className="p-1.5 rounded-lg cursor-pointer transition-colors"
-                style={{
-                  color: voiceReplyEnabled ? 'var(--color-accent)' : 'var(--color-text-secondary)',
-                  background: voiceReplyEnabled
-                    ? 'color-mix(in srgb, var(--color-accent) 12%, transparent)'
-                    : 'transparent',
-                }}
-              >
-                {voiceReplyEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
-              </button>
-
-              <button
-                type="button"
-                onClick={togglePinned}
-                title={pinned ? 'Unpin drawer (overlay mode)' : 'Pin drawer side-by-side (wide screens)'}
-                aria-label={pinned ? 'Unpin drawer' : 'Pin drawer side-by-side'}
-                className="hidden xl:flex p-1.5 rounded-lg cursor-pointer transition-colors"
-                style={{
-                  color: pinned ? 'var(--color-accent)' : 'var(--color-text-secondary)',
-                  background: pinned
-                    ? 'color-mix(in srgb, var(--color-accent) 12%, transparent)'
-                    : 'transparent',
-                }}
-              >
-                {pinned ? <PinOff size={15} /> : <Pin size={15} />}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  clearRestartTimer();
-                  setLiveVoiceEnabled(false);
-                  stopListening();
-                  setOpen(false);
-                  navigate('/ultron');
-                }}
-                title="Open full-screen Voice HUD"
-                aria-label="Open full-screen Voice HUD"
-                className="p-1.5 rounded-lg cursor-pointer transition-colors"
-                style={{ color: 'var(--color-text-secondary)' }}
-              >
-                <Radio size={15} />
-              </button>
-
-              {messages.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopSpeaking();
-                    clearMessages();
-                  }}
-                  title="Clear copilot chat"
-                  aria-label="Clear copilot chat"
-                  className="p-1.5 rounded-lg cursor-pointer transition-colors"
-                  style={{ color: 'var(--color-text-secondary)' }}
-                >
-                  <Trash2 size={15} />
-                </button>
-              )}
 
               <button
                 type="button"
                 onClick={() => setOpen(false)}
                 title="Close AI Copilot (Esc)"
                 aria-label="Close AI Copilot"
-                className="p-1.5 rounded-lg cursor-pointer transition-colors"
+                className="p-1.5 rounded-lg shrink-0 cursor-pointer transition-colors"
                 style={{ color: 'var(--color-text-secondary)' }}
               >
                 <X size={16} />
               </button>
+            </div>
+
+            {/* Row 2: Hint + Action Controls */}
+            <div className="flex items-center justify-between gap-2 px-4 pb-2.5">
+              <p className="text-[11px] truncate" style={{ color: 'var(--color-text-secondary)' }}>
+                Talk or type · Ctrl+.
+              </p>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (liveVoiceEnabled) {
+                      setLiveVoiceEnabled(false);
+                      stopListening();
+                    } else {
+                      setLiveVoiceEnabled(true);
+                    }
+                  }}
+                  title={
+                    liveVoiceEnabled
+                      ? 'End continuous Live Voice (Alt+L)'
+                      : 'Start hands-free Live Voice across pages (Alt+L)'
+                  }
+                  aria-label={liveVoiceEnabled ? 'End Live Voice' : 'Start Live Voice'}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
+                  style={{
+                    color: liveVoiceEnabled ? '#fff' : 'var(--color-text-secondary)',
+                    background: liveVoiceEnabled
+                      ? 'var(--color-accent)'
+                      : 'var(--color-bg-tertiary)',
+                  }}
+                >
+                  <AudioLines size={13} className={liveVoiceEnabled && !liveVoicePaused ? 'animate-pulse' : ''} />
+                  <span>Live</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleVoiceReply}
+                  title={voiceReplyEnabled ? 'Mute voice replies' : 'Speak replies aloud'}
+                  aria-label={voiceReplyEnabled ? 'Mute voice replies' : 'Speak replies aloud'}
+                  className="p-1.5 rounded-lg cursor-pointer transition-colors"
+                  style={{
+                    color: voiceReplyEnabled ? 'var(--color-accent)' : 'var(--color-text-secondary)',
+                    background: voiceReplyEnabled
+                      ? 'color-mix(in srgb, var(--color-accent) 12%, transparent)'
+                      : 'transparent',
+                  }}
+                >
+                  {voiceReplyEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={togglePinned}
+                  title={pinned ? 'Unpin drawer (overlay mode)' : 'Pin drawer side-by-side (wide screens)'}
+                  aria-label={pinned ? 'Unpin drawer' : 'Pin drawer side-by-side'}
+                  className="hidden xl:flex p-1.5 rounded-lg cursor-pointer transition-colors"
+                  style={{
+                    color: pinned ? 'var(--color-accent)' : 'var(--color-text-secondary)',
+                    background: pinned
+                      ? 'color-mix(in srgb, var(--color-accent) 12%, transparent)'
+                      : 'transparent',
+                  }}
+                >
+                  {pinned ? <PinOff size={15} /> : <Pin size={15} />}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearRestartTimer();
+                    setLiveVoiceEnabled(false);
+                    stopListening();
+                    setOpen(false);
+                    navigate('/ultron');
+                  }}
+                  title="Open full-screen Voice HUD"
+                  aria-label="Open full-screen Voice HUD"
+                  className="p-1.5 rounded-lg cursor-pointer transition-colors"
+                  style={{ color: 'var(--color-text-secondary)' }}
+                >
+                  <Radio size={15} />
+                </button>
+
+                {messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopSpeaking();
+                      clearMessages();
+                    }}
+                    title="Clear copilot chat"
+                    aria-label="Clear copilot chat"
+                    className="p-1.5 rounded-lg cursor-pointer transition-colors"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1359,7 +1386,7 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
             style={{ borderTop: '1px solid var(--color-border)' }}
           >
             <div
-              className="flex items-end gap-2 rounded-xl px-2.5 py-2"
+              className="flex items-end gap-2 rounded-2xl px-3 py-2 transition-colors"
               style={{
                 background: 'var(--color-bg-tertiary)',
                 border: listening
@@ -1389,12 +1416,12 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
               <textarea
                 ref={inputRef}
                 rows={1}
-                value={listening && interimTranscript ? interimTranscript : input}
+                value={composerValue}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleComposerKeyDown}
-                placeholder="Ask or command… (e.g. 'Add gym 6–7 PM')"
-                className="flex-1 bg-transparent text-xs outline-none resize-none max-h-28 py-1.5 leading-relaxed"
-                style={{ color: 'var(--color-text)' }}
+                placeholder="Ask or command… (Shift+Enter for new line)"
+                className="flex-1 bg-transparent text-[13px] outline-none resize-none min-h-[36px] max-h-[220px] py-1.5 px-1 leading-relaxed"
+                style={{ color: 'var(--color-text)', overflowY: 'hidden' }}
               />
 
               {streaming ? (
@@ -1433,7 +1460,7 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
       )}
 
       {/* Floating Mini Voice / Focus Pill when drawer is collapsed */}
-      {!open && (liveVoiceEnabled || speaking || Boolean(activeFocus)) && (
+      {!open && !pillDismissed && (liveVoiceEnabled || speaking || Boolean(activeFocus)) && (
         <CopilotFloatingPill
           personaName={activePersona}
           listening={listening}
@@ -1464,6 +1491,7 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
             stopSpeaking();
             stopListening();
             setLiveVoiceEnabled(false);
+            setPillDismissed(true);
           }}
           onApplyAction={(card) => void handleApplyAction(card)}
           onDismissAction={(card) => void handleDismissAction(card)}
