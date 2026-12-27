@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { transcribeAudio } from '../lib/api';
-import { daypilotApi } from '../lib/daypilotApi';
+import { daypilotApi, type DayPilotNudge } from '../lib/daypilotApi';
 import {
   makeCopilotId,
   useCopilotStore,
@@ -35,7 +35,8 @@ import {
   type SpeechPlaybackHandle,
 } from '../lib/copilotStream';
 import { matchVoiceCommand } from '../lib/copilotVoiceNav';
-import { CopilotFloatingPill } from './CopilotFloatingPill';
+import { buildScreenContextPayload } from '../lib/screenContextStore';
+import { CopilotFloatingPill, type ActiveFocusSummary } from './CopilotFloatingPill';
 
 interface QuickPrompt {
   label: string;
@@ -217,6 +218,73 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
 
   const [input, setInput] = useState('');
   const [interimTranscript, setInterimTranscript] = useState('');
+  const [activeFocus, setActiveFocus] = useState<ActiveFocusSummary | null>(null);
+  const [nudges, setNudges] = useState<DayPilotNudge[]>([]);
+  const [dismissedNudgeIds, setDismissedNudgeIds] = useState<string[]>([]);
+
+  // Poll active DayPilot focus session & proactive schedule nudges
+  useEffect(() => {
+    let alive = true;
+    const pollFocus = async () => {
+      try {
+        const res = await daypilotApi.getFocus();
+        if (!alive) return;
+        const s = res.focus;
+        if (s && (s.status === 'running' || s.status === 'paused')) {
+          setActiveFocus({
+            id: s.id,
+            label: s.label,
+            status: s.status,
+            remaining_sec: s.remaining_sec,
+          });
+        } else {
+          setActiveFocus(null);
+        }
+      } catch {
+        // ignore when offline
+      }
+    };
+    const pollNudges = async () => {
+      try {
+        const res = await daypilotApi.getNudges();
+        if (alive && !res.quiet_hours) {
+          setNudges(res.nudges ?? []);
+        } else if (alive) {
+          setNudges([]);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void pollFocus();
+    void pollNudges();
+    const fId = window.setInterval(() => void pollFocus(), 20000);
+    const nId = window.setInterval(() => void pollNudges(), 60000);
+    const onRefresh = () => {
+      void pollFocus();
+      void pollNudges();
+    };
+    window.addEventListener('daypilot:refresh', onRefresh);
+    return () => {
+      alive = false;
+      window.clearInterval(fId);
+      window.clearInterval(nId);
+      window.removeEventListener('daypilot:refresh', onRefresh);
+    };
+  }, []);
+
+  // Local 1-second focus countdown ticker when running
+  useEffect(() => {
+    if (!activeFocus || activeFocus.status !== 'running') return;
+    const id = window.setInterval(() => {
+      setActiveFocus((cur) =>
+        cur && cur.status === 'running'
+          ? { ...cur, remaining_sec: Math.max(0, cur.remaining_sec - 1) }
+          : cur,
+      );
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [activeFocus?.id, activeFocus?.status]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -491,7 +559,10 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
         const finalText = await streamCopilotReply({
           messages: historyPayload,
           spoken,
-          context: { route: screenCtx.route, screen: screenCtx.screen },
+          context: buildScreenContextPayload(screenCtx.route, screenCtx.screen) as {
+            route: string;
+            screen: string;
+          },
           signal: controller.signal,
           onText: (delta) => {
             appendAssistantText(assistantId, delta);
@@ -1008,6 +1079,44 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
             ))}
           </div>
 
+          {/* Proactive Smart Nudge Banner (Plan 18 #8) */}
+          {(() => {
+            const visibleNudge = nudges.find((n) => !dismissedNudgeIds.includes(n.id));
+            if (!visibleNudge) return null;
+            return (
+              <div
+                className="flex items-center justify-between gap-2 px-3.5 py-2 text-[11px] shrink-0"
+                style={{
+                  background: 'color-mix(in srgb, var(--color-warning) 12%, transparent)',
+                  borderBottom: '1px solid var(--color-border)',
+                }}
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold truncate">{visibleNudge.title}</div>
+                  <div className="truncate opacity-80">{visibleNudge.detail}</div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void sendPrompt('Rebalance the rest of my day', { spoken: false })}
+                    className="px-2 py-1 rounded-md font-semibold cursor-pointer"
+                    style={{ background: 'var(--color-accent)', color: '#fff' }}
+                  >
+                    {visibleNudge.action_label}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDismissedNudgeIds((p) => [...p, visibleNudge.id])}
+                    aria-label="Dismiss nudge"
+                    className="p-1 rounded-md cursor-pointer opacity-70"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* Message Feed */}
           <div ref={scrollRef} className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3 min-h-0">
             {messages.length === 0 ? (
@@ -1323,18 +1432,24 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
         </aside>
       )}
 
-      {/* Floating Mini Voice Pill when drawer is collapsed while Live Voice or TTS is active */}
-      {!open && (liveVoiceEnabled || speaking) && (
+      {/* Floating Mini Voice / Focus Pill when drawer is collapsed */}
+      {!open && (liveVoiceEnabled || speaking || Boolean(activeFocus)) && (
         <CopilotFloatingPill
           personaName={activePersona}
           listening={listening}
           streaming={streaming}
           speaking={speaking}
           paused={liveVoicePaused}
+          liveVoiceActive={liveVoiceEnabled}
           interimTranscript={interimTranscript}
           statusText={lastStatusText}
           pendingAction={latestPendingAction}
+          activeFocus={activeFocus}
           onTogglePause={() => {
+            if (!liveVoiceEnabled) {
+              setLiveVoiceEnabled(true);
+              return;
+            }
             if (liveVoicePaused) {
               setLiveVoicePaused(false);
             } else {
@@ -1352,6 +1467,23 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
           }}
           onApplyAction={(card) => void handleApplyAction(card)}
           onDismissAction={(card) => void handleDismissAction(card)}
+          onToggleFocus={() => {
+            if (!activeFocus) return;
+            const act = activeFocus.status === 'running' ? 'pause' : 'resume';
+            void daypilotApi
+              .actionFocus(act)
+              .then(() => dispatchDayPilotRefresh())
+              .catch(() => toast.error('Could not update focus timer'));
+          }}
+          onParkDistraction={(note) => {
+            void daypilotApi
+              .addDistraction(note)
+              .then(() => {
+                toast.success(`Parked distraction: ${note}`);
+                dispatchDayPilotRefresh();
+              })
+              .catch(() => toast.error('Could not park distraction'));
+          }}
         />
       )}
     </>

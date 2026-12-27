@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Clock,
   Flame,
+  Moon,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -32,7 +33,9 @@ import { GoalsCommitments } from '../components/daypilot/GoalsCommitments';
 import { InsightsPanel } from '../components/daypilot/InsightsPanel';
 import { DayPilotSettings } from '../components/daypilot/DayPilotSettings';
 import { QuickCaptureModal } from '../components/daypilot/QuickCaptureModal';
+import { EveningDebriefModal } from '../components/daypilot/EveningDebriefModal';
 import { ThemeSwitcher } from '../components/ThemeSwitcher';
+import { useScreenContextStore } from '../lib/screenContextStore';
 
 type TabKey = 'today' | 'calendar' | 'youtube' | 'goals' | 'insights' | 'settings';
 
@@ -95,6 +98,7 @@ export function DayPilotPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [debriefOpen, setDebriefOpen] = useState(false);
   const [aiExternalPrompt, setAiExternalPrompt] = useState<string | null>(null);
   const [startingFocus, setStartingFocus] = useState(false);
 
@@ -116,6 +120,32 @@ export function DayPilotPage() {
 
   useEffect(() => {
     void loadToday(selectedDate);
+  }, [loadToday, selectedDate]);
+
+  // Publish live DayPilot screen context for the global AI Copilot (Plan 18 #4)
+  useEffect(() => {
+    const frog = todayData?.tasks.find((t) => t.is_frog && t.status !== 'done')
+      ?? todayData?.tasks.find((t) => t.status === 'in_progress')
+      ?? null;
+    useScreenContextStore.getState().setDayPilotContext({
+      selectedDate,
+      activeTab,
+      focusedTask: frog
+        ? {
+            id: frog.id,
+            title: frog.title,
+            pillar: frog.pillar,
+            career_restricted: frog.career_restricted,
+          }
+        : null,
+    });
+  }, [selectedDate, activeTab, todayData]);
+
+  // Live refresh when Copilot or Floating Pill applies a DayPilot action
+  useEffect(() => {
+    const onRefresh = () => void loadToday(selectedDate);
+    window.addEventListener('daypilot:refresh', onRefresh);
+    return () => window.removeEventListener('daypilot:refresh', onRefresh);
   }, [loadToday, selectedDate]);
 
   // Global Quick Capture shortcut inside DayPilot: Ctrl+Shift+K or Alt+Q
@@ -309,6 +339,20 @@ export function DayPilotPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setDebriefOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+            style={{
+              background: 'var(--color-bg-secondary)',
+              border: '1px solid var(--color-border)',
+              color: 'var(--color-text)',
+            }}
+            title="Run 60-second evening shutdown & tomorrow auto-prep"
+          >
+            <Moon size={13} style={{ color: 'var(--color-accent)' }} />
+            <span>Evening Debrief</span>
+          </button>
           <ThemeSwitcher variant="compact" />
           <button
             onClick={() => navigate('/ultron')}
@@ -555,6 +599,12 @@ export function DayPilotPage() {
         todayDate={selectedDate}
         onClose={() => setCaptureOpen(false)}
         onCaptured={() => void loadToday()}
+      />
+      <EveningDebriefModal
+        open={debriefOpen}
+        localDate={selectedDate}
+        onClose={() => setDebriefOpen(false)}
+        onCompleted={() => void loadToday()}
       />
     </div>
   );

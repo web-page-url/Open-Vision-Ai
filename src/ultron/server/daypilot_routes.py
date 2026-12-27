@@ -12,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ultron.daypilot.ai_context import run_llm_daypilot_coach
 from ultron.daypilot.backup import (
@@ -1087,4 +1087,154 @@ def external_sync_reconcile_route(
             else "external_wins_meetings"
         ),
         sync_token=req.sync_token,
+    )
+
+
+class _IcsFeedUrlRequest(BaseModel):
+    url: str = Field(..., min_length=8, max_length=1000)
+    source: str = "google"
+    conflict_policy: str = "external_wins_meetings"
+
+
+class _SyncRunRequest(BaseModel):
+    source: str = "google"
+    url: str | None = None
+    conflict_policy: str = "external_wins_meetings"
+    include_office_outbound: bool = False
+
+
+@daypilot_router.post("/sync/ics-url")
+def external_sync_save_ics_url_route(
+    req: _IcsFeedUrlRequest, request: Request
+) -> dict[str, Any]:
+    check_ultron_request(request, json_body=True)
+    from ultron.daypilot.external_sync import save_ics_feed_url
+
+    try:
+        return save_ics_feed_url(
+            req.url,
+            repo=get_daypilot_repo(),
+            source=req.source,
+            conflict_policy=(
+                "local_wins"
+                if req.conflict_policy == "local_wins"
+                else "external_wins_meetings"
+            ),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@daypilot_router.post("/sync/run")
+def external_sync_run_route(
+    req: _SyncRunRequest, request: Request
+) -> dict[str, Any]:
+    check_ultron_request(request, json_body=True)
+    from ultron.daypilot.external_sync import sync_from_ics_url
+
+    try:
+        return sync_from_ics_url(
+            repo=get_daypilot_repo(),
+            source=req.source,
+            url=req.url,
+            conflict_policy=(
+                "local_wins"
+                if req.conflict_policy == "local_wins"
+                else "external_wins_meetings"
+            ),
+            include_office_outbound=req.include_office_outbound,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502, detail=f"Calendar sync failed: {exc}"
+        ) from exc
+
+
+# ── Plan 18: Debrief, Nudges/Rebalance, YouTube Pipeline, Weekly Review ──
+
+
+@daypilot_router.get("/debrief/snapshot")
+def debrief_snapshot_route(
+    request: Request, local_date: str | None = Query(default=None)
+) -> dict[str, Any]:
+    check_ultron_request(request)
+    from ultron.daypilot.evening_debrief import get_debrief_snapshot
+
+    return get_debrief_snapshot(get_daypilot_repo(), local_date=local_date)
+
+
+@daypilot_router.post("/debrief/complete")
+def debrief_complete_route(
+    req: dict[str, Any], request: Request
+) -> dict[str, Any]:
+    check_ultron_request(request, json_body=True)
+    from ultron.daypilot.evening_debrief import (
+        EveningDebriefRequest,
+        complete_evening_debrief,
+    )
+
+    parsed = EveningDebriefRequest.model_validate(req)
+    return complete_evening_debrief(parsed, repo=get_daypilot_repo())
+
+
+@daypilot_router.get("/nudges")
+def get_nudges_route(
+    request: Request, local_date: str | None = Query(default=None)
+) -> dict[str, Any]:
+    check_ultron_request(request)
+    from ultron.daypilot.rebalance import detect_nudges
+
+    return detect_nudges(get_daypilot_repo(), local_date=local_date)
+
+
+@daypilot_router.post("/rebalance")
+def rebalance_today_route(
+    request: Request, local_date: str | None = Query(default=None)
+) -> dict[str, Any]:
+    check_ultron_request(request)
+    from ultron.daypilot.rebalance import propose_rebalance_today
+
+    return propose_rebalance_today(get_daypilot_repo(), local_date=local_date)
+
+
+@daypilot_router.post("/youtube/ai-pipeline")
+def youtube_ai_pipeline_route(
+    req: dict[str, Any], request: Request
+) -> dict[str, Any]:
+    check_ultron_request(request, json_body=True)
+    from ultron.daypilot.youtube_pipeline import (
+        YouTubePipelineRequest,
+        generate_youtube_pipeline,
+    )
+
+    parsed = YouTubePipelineRequest.model_validate(req)
+    return generate_youtube_pipeline(parsed, repo=get_daypilot_repo())
+
+
+@daypilot_router.get("/weekly-review")
+def weekly_review_route(
+    request: Request, end_date: str | None = Query(default=None)
+) -> dict[str, Any]:
+    check_ultron_request(request)
+    from ultron.daypilot.weekly_review import build_weekly_review
+
+    return build_weekly_review(get_daypilot_repo(), end_date=end_date)
+
+
+class _CarryoverRequest(BaseModel):
+    task_ids: list[str] = Field(..., min_length=1, max_length=20)
+    target_date: str | None = None
+
+
+@daypilot_router.post("/weekly-review/carryover")
+def weekly_review_carryover_route(
+    req: _CarryoverRequest, request: Request
+) -> dict[str, Any]:
+    check_ultron_request(request, json_body=True)
+    from ultron.daypilot.weekly_review import apply_monday_carryover
+
+    return apply_monday_carryover(
+        req.task_ids, repo=get_daypilot_repo(), target_date=req.target_date
     )

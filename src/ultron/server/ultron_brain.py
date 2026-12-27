@@ -3043,6 +3043,34 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                     yield event_frame({"type": "tool", "name": "look", "phase": "end"})
                 logger.info("Vision mode saw: %s", seen[:160])
                 messages = vision_mode.with_view(messages, seen)
+            # Plan 18 #4: Sanitize and inject lightweight active-screen context (privacy-guarded)
+            if isinstance(req.context, dict) and req.context:
+                ctx_parts: list[str] = []
+                screen_name = str(req.context.get("screen") or "").strip()[:40]
+                if screen_name:
+                    ctx_parts.append(f"screen={screen_name}")
+                sel_date = str(req.context.get("selectedDate") or "").strip()[:16]
+                if sel_date:
+                    ctx_parts.append(f"selected_date={sel_date}")
+                tab_name = str(req.context.get("activeTab") or "").strip()[:32]
+                if tab_name:
+                    ctx_parts.append(f"tab={tab_name}")
+                ft = req.context.get("focusedTask")
+                if isinstance(ft, dict) and ft.get("title"):
+                    ft_restricted = bool(ft.get("career_restricted"))
+                    ft_title = (
+                        "[Career-restricted task]"
+                        if ft_restricted and not req.local_only
+                        else str(ft.get("title"))[:80]
+                    )
+                    ctx_parts.append(f"focused_task={ft_title}")
+                sel_agent = str(req.context.get("selectedAgent") or "").strip()[:48]
+                if sel_agent:
+                    ctx_parts.append(f"agent={sel_agent}")
+                if ctx_parts:
+                    hint = ("[Active Screen Context: " + ", ".join(ctx_parts) + "]")[:400]
+                    messages = [{"role": "system", "content": hint}, *messages]
+
             ev_stream = (
                 reply_events(req.conversation_id, messages, local_only=True)
                 if req.local_only

@@ -204,3 +204,218 @@ def reconcile_external_events(
         "sync_token": sync_token,
         "last_sync_utc": now_iso,
     }
+
+
+def validate_external_ics_url(url: str) -> str:
+    """Validate an external .ics subscription URL with strict SSRF protection.
+
+    Allows ``https://`` only and rejects loopback, link-local, and RFC1918 hosts.
+    """
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    clean = (url or "").strip()
+    parsed = urlparse(clean)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError(
+            "External calendar feed URL must use https:// with a valid host."
+        )
+    host = parsed.hostname.lower()
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.endswith(".local"):
+        raise ValueError("Local/private calendar URLs are blocked for security.")
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_reserved
+        ):
+            raise ValueError("Private IP calendar URLs are blocked for security.")
+    except ValueError as exc:
+        if "blocked for security" in str(exc):
+            raise
+        # Hostname — resolve if possible to block DNS -> loopback/private IP
+        try:
+            for info in socket.getaddrinfo(host, None):
+                addr = info[4][0]
+                ip_resolved = ipaddress.ip_address(addr)
+                if (
+                    ip_resolved.is_private
+                    or ip_resolved.is_loopback
+                    or ip_resolved.is_link_local
+                    or ip_resolved.is_reserved
+                ):
+                    raise ValueError("Calendar host resolves to a private/loopback IP.")
+        except socket.gaierror:
+            # Offline environment — URL format & host syntax already validated
+            pass
+    return clean
+
+
+def export_outbound_blocks(
+    repo: DayPilotRepo | None = None,
+    *,
+    start_date: str,
+    end_date: str,
+    include_office: bool = False,
+) -> list[dict[str, Any]]:
+    """Return privacy-filtered DayPilot blocks eligible for external push.
+
+    By default (``include_office=False``), strips all ``office`` blocks and any block
+    linked to a ``career_restricted`` task so work details never leak externally.
+    """
+    r = repo or get_daypilot_repo()
+    from datetime import date, timedelta
+
+    d_start = date.fromisoformat(start_date)
+    d_end = date.fromisoformat(end_date)
+    tasks = {t.id: t for t in r.list_tasks() if t.status != "archived"}
+    out: list[dict[str, Any]] = []
+    cur = d_start
+    while cur <= d_end:
+        d_iso = cur.isoformat()
+        for blk in r.list_blocks(d_iso):
+            linked = tasks.get(blk.task_id) if blk.task_id else None
+            if not include_office:
+                if blk.category == "office":
+                    continue
+                if linked and getattr(linked, "career_restricted", False):
+                    continue
+            out.append(
+                {
+                    "block_id": blk.id,
+                    "local_date": blk.local_date,
+                    "start_min": blk.start_min,
+                    "end_min": blk.end_min,
+                    "title": blk.title,
+                    "category": blk.category,
+                    "protected": bool(blk.protected),
+                }
+            )
+        cur += timedelta(days=1)
+    return out
+
+
+def parse_ics_to_external_events(ics_text: str) -> list[ExternalEvent]:
+    """Parse VEVENT blocks from an .ics feed into ``ExternalEvent`` instances."""
+    import re
+
+    events: list[ExternalEvent] = []
+    vevents = re.findall(
+        r"BEGIN:VEVENT(.*?)END:VEVENT", ics_text, flags=re.DOTALL | re.IGNORECASE
+    )
+    for idx, chunk in enumerate(vevents):
+        lines = [ln.strip() for ln in chunk.splitlines() if ln.strip()]
+        fields: dict[str, str] = {}
+        for ln in lines:
+            if ":" in ln:
+                k, v = ln.split(":", 1)
+                fields[k.split(";")[0].upper()] = v.strip()
+        summary = fields.get("SUMMARY", "").strip()
+        dtstart = fields.get("DTSTART", "")
+        dtend = fields.get("DTEND", "")
+        uid = fields.get("UID", f"ics-{idx}")
+        status = fields.get("STATUS", "").upper()
+        m_s = re.match(r"^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})", dtstart)
+        m_e = re.match(r"^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})", dtend)
+        if not summary or not m_s or not m_e:
+            continue
+        local_date = f"{m_s.group(1)}-{m_s.group(2)}-{m_s.group(3)}"
+        s_min = int(m_s.group(4)) * 60 + int(m_s.group(5))
+        e_min = int(m_e.group(4)) * 60 + int(m_e.group(5))
+        if e_min <= s_min:
+            continue
+        events.append(
+            ExternalEvent(
+                external_id=uid[:200],
+                etag=fields.get("SEQUENCE", ""),
+                title=summary[:200],
+                local_date=local_date,
+                start_min=s_min,
+                end_min=min(1440, e_min),
+                cancelled=(status == "CANCELLED"),
+            )
+        )
+    return events
+
+
+def save_ics_feed_url(
+    url: str,
+    repo: DayPilotRepo | None = None,
+    *,
+    source: str = "google",
+    conflict_policy: ConflictPolicy = "external_wins_meetings",
+) -> dict[str, Any]:
+    """Validate and persist an external HTTPS .ics feed URL in ``dp_sync_state``."""
+    clean = validate_external_ics_url(url)
+    r = repo or get_daypilot_repo()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _connect(r) as conn:
+        conn.execute(
+            """
+            INSERT INTO dp_sync_state(
+                source, sync_token, conflict_policy, last_sync_utc, last_error
+            ) VALUES (?, ?, ?, ?, NULL)
+            ON CONFLICT(source) DO UPDATE SET
+                sync_token = excluded.sync_token,
+                conflict_policy = excluded.conflict_policy,
+                last_error = NULL
+            """,
+            (source, clean, conflict_policy, now_iso),
+        )
+        conn.commit()
+    return {
+        "ok": True,
+        "source": source,
+        "feed_url": clean,
+        "conflict_policy": conflict_policy,
+    }
+
+
+def sync_from_ics_url(
+    repo: DayPilotRepo | None = None,
+    *,
+    source: str = "google",
+    url: str | None = None,
+    conflict_policy: ConflictPolicy = "external_wins_meetings",
+    include_office_outbound: bool = False,
+) -> dict[str, Any]:
+    """Pull events from a validated HTTPS .ics URL and reconcile locally."""
+    import urllib.request
+    from datetime import date, timedelta
+
+    r = repo or get_daypilot_repo()
+    status = get_sync_status(r, source=source)
+    target_url = url or status.get("sync_token")
+    if not target_url:
+        raise ValueError("No external calendar .ics URL configured yet.")
+    clean_url = validate_external_ics_url(str(target_url))
+
+    req = urllib.request.Request(
+        clean_url, headers={"User-Agent": "OpenUltron-DayPilot/1.0"}
+    )
+    with urllib.request.urlopen(req, timeout=8.0) as resp:  # noqa: S310 (SSRF-validated https only)
+        raw_ics = resp.read(2_000_000).decode("utf-8", errors="replace")
+
+    events = parse_ics_to_external_events(raw_ics)
+    pull_result = reconcile_external_events(
+        r,
+        events,
+        source=source,
+        conflict_policy=conflict_policy,
+        sync_token=clean_url,
+    )
+    today = date.today()
+    outbound = export_outbound_blocks(
+        r,
+        start_date=today.isoformat(),
+        end_date=(today + timedelta(days=7)).isoformat(),
+        include_office=include_office_outbound,
+    )
+    return {
+        **pull_result,
+        "outbound_eligible_count": len(outbound),
+        "career_restricted_excluded": not include_office_outbound,
+    }

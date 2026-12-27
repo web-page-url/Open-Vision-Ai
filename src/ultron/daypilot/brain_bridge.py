@@ -720,6 +720,85 @@ def detect_deterministic_voice_shortcut(
                 "spoken": plan_res["spoken_preview"],
             }
 
+    # Plan 18 #1: Instant voice distraction parking
+    m_dist = re.match(
+        r"^(?:please\s+)?park\s+(?:a\s+)?distraction[:\s-]+(.+)$",
+        text.strip(),
+        flags=re.IGNORECASE,
+    )
+    if m_dist:
+        note = m_dist.group(1).strip()
+        if note:
+            from ultron.daypilot.models import DistractionCreate
+
+            active = r.get_active_focus()
+            r.add_distraction(
+                DistractionCreate(
+                    text=note, session_id=active.id if active else None
+                )
+            )
+            return {
+                "immediate": True,
+                "kind": "distraction_parked",
+                "spoken": f"Parked distraction: {note}. Back to focus.",
+            }
+
+    # Plan 18 #8: Instant voice "Rebalance rest of today"
+    if re.search(
+        r"\b(?:rebalance|fix|re-?pack)\s+(?:the\s+rest\s+of\s+)?"
+        r"(?:my\s+)?(?:day|today|schedule)\b",
+        lower,
+    ):
+        from ultron.daypilot.rebalance import propose_rebalance_today
+
+        reb = propose_rebalance_today(repo=r)
+        if reb.get("action_id"):
+            return {
+                "action_id": reb["action_id"],
+                "kind": "day_plan",
+                "summary": reb["summary"],
+                "spoken": f"{reb['summary']} Say yes to apply.",
+            }
+        return {
+            "immediate": True,
+            "kind": "rebalance_none",
+            "spoken": reb.get("summary", "Your schedule is already balanced."),
+        }
+
+    # Plan 18 #9: Instant voice "How was my week / weekly review"
+    if re.search(
+        r"\b(?:how\s+was\s+my\s+week|"
+        r"weekly\s+(?:review|digest|scorecard|summary))\b",
+        lower,
+    ):
+        from ultron.daypilot.weekly_review import build_weekly_review
+
+        rev = build_weekly_review(repo=r)
+        return {
+            "immediate": True,
+            "kind": "weekly_review",
+            "spoken": rev["spoken_summary"],
+        }
+
+    # Plan 18 #2: Instant voice "Start my evening review / shutdown"
+    if re.search(
+        r"\b(?:start\s+(?:my\s+)?)?evening\s+(?:review|debrief|shutdown)\b",
+        lower,
+    ):
+        from ultron.daypilot.evening_debrief import get_debrief_snapshot
+
+        snap = get_debrief_snapshot(repo=r)
+        return {
+            "immediate": True,
+            "kind": "evening_debrief",
+            "spoken": (
+                f"Evening review for {snap['local_date']}: you completed "
+                f"{snap['completed_count']} task(s), with {snap['unfinished_count']} "
+                "still open. Tell me your top win or open Evening Debrief to "
+                "roll over unfinished items."
+            ),
+        }
+
     return None
 
 

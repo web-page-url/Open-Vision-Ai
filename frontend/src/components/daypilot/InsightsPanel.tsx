@@ -12,6 +12,7 @@ import {
 } from 'recharts';
 import { toast } from 'sonner';
 import { daypilotApi, type InsightsPayload } from '../../lib/daypilotApi';
+import { WeeklyScorecardCard } from './WeeklyScorecardCard';
 
 export function InsightsPanel() {
   const navigate = useNavigate();
@@ -93,6 +94,8 @@ export function InsightsPanel() {
 
   return (
     <div className="space-y-4">
+      <WeeklyScorecardCard />
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>

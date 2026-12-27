@@ -18,6 +18,7 @@ import {
   type VideoProject,
   type VideoStage,
 } from '../../lib/daypilotApi';
+import { YouTubeAiPipelineCard } from './YouTubeAiPipelineCard';
 
 const STAGES: Array<{ key: VideoStage; label: string }> = [
   { key: 'idea', label: '1. Idea & Validate' },
@@ -157,6 +158,8 @@ export function YouTubeStudio({ onPushedToToday }: YouTubeStudioProps) {
 
   return (
     <div className="space-y-4">
+      <YouTubeAiPipelineCard onApplied={() => { void load(); onPushedToToday(); }} />
+
       {/* Channel Switcher + WIP Meters */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {channels.map((ch) => {

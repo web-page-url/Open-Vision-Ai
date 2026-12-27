@@ -834,4 +834,168 @@ export const daypilotApi = {
       method: 'POST',
       body: JSON.stringify({ format, passphrase }),
     }),
+
+  // Plan 18 endpoints
+  getDebriefSnapshot: (localDate?: string) =>
+    dpFetch<DebriefSnapshot>(
+      localDate ? `/debrief/snapshot?local_date=${encodeURIComponent(localDate)}` : '/debrief/snapshot',
+    ),
+
+  completeDebrief: (body: {
+    local_date?: string;
+    completed_task_ids?: string[];
+    rollover_all_unfinished?: boolean;
+    evening_wins?: string;
+    evening_carry_note?: string;
+    draft_tomorrow_plan?: boolean;
+  }) =>
+    dpFetch<{
+      ok: boolean;
+      summary: string;
+      tomorrow_action?: { action_id: string; action_type: string; title: string; summary: string } | null;
+    }>('/debrief/complete', { method: 'POST', body: JSON.stringify(body) }),
+
+  getNudges: (localDate?: string) =>
+    dpFetch<{ local_date: string; quiet_hours: boolean; nudges: DayPilotNudge[] }>(
+      localDate ? `/nudges?local_date=${encodeURIComponent(localDate)}` : '/nudges',
+    ),
+
+  rebalanceToday: (localDate?: string) =>
+    dpFetch<{
+      ok: boolean;
+      action_id: string | null;
+      action_type?: string;
+      summary: string;
+    }>(localDate ? `/rebalance?local_date=${encodeURIComponent(localDate)}` : '/rebalance', {
+      method: 'POST',
+    }),
+
+  generateYouTubePipeline: (body: {
+    title: string;
+    channel_key?: 'ai' | 'ent';
+    target_date?: string;
+    script_min?: number;
+    record_min?: number;
+    edit_min?: number;
+  }) =>
+    dpFetch<YouTubePipelineResponse>('/youtube/ai-pipeline', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getWeeklyReview: (endDate?: string) =>
+    dpFetch<WeeklyReviewData>(
+      endDate ? `/weekly-review?end_date=${encodeURIComponent(endDate)}` : '/weekly-review',
+    ),
+
+  applyMondayCarryover: (task_ids: string[], target_date?: string) =>
+    dpFetch<{ ok: boolean; target_date: string; moved_count: number }>('/weekly-review/carryover', {
+      method: 'POST',
+      body: JSON.stringify({ task_ids, target_date }),
+    }),
+
+  getExternalSyncStatus: (source = 'google') =>
+    dpFetch<{
+      source: string;
+      connected: boolean;
+      mapped_events: number;
+      sync_token: string | null;
+      conflict_policy: string;
+      last_sync_utc: string | null;
+      last_error: string | null;
+    }>(`/sync/status?source=${encodeURIComponent(source)}`),
+
+  saveExternalIcsUrl: (body: {
+    url: string;
+    source?: string;
+    conflict_policy?: 'external_wins_meetings' | 'local_wins';
+  }) =>
+    dpFetch<{ ok: boolean; feed_url: string }>('/sync/ics-url', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  runExternalSync: (body: {
+    source?: string;
+    url?: string;
+    conflict_policy?: 'external_wins_meetings' | 'local_wins';
+    include_office_outbound?: boolean;
+  }) =>
+    dpFetch<{
+      created: number;
+      updated: number;
+      deleted: number;
+      conflicts: number;
+      outbound_eligible_count: number;
+      career_restricted_excluded: boolean;
+    }>('/sync/run', { method: 'POST', body: JSON.stringify(body) }),
 };
+
+export interface DebriefSnapshot {
+  local_date: string;
+  tomorrow_date: string;
+  completed_count: number;
+  unfinished_count: number;
+  planned_min: number;
+  active_focus_label: string | null;
+  completed_tasks: Array<{ id: string; title: string; pillar: string; status: string }>;
+  unfinished_tasks: Array<{ id: string; title: string; pillar: string; status: string }>;
+  checkin: {
+    evening_review_done: boolean;
+    evening_wins: string;
+    evening_carry_note: string;
+    main_outcome: string;
+  };
+}
+
+export interface DayPilotNudge {
+  id: string;
+  kind: 'block_overrun' | 'rollover_pileup' | 'creator_over_ceiling';
+  severity: 'low' | 'medium' | 'high';
+  title: string;
+  detail: string;
+  action_label: string;
+}
+
+export interface YouTubePipelineResponse {
+  ok: boolean;
+  title: string;
+  channel_key: string;
+  project_id: string | null;
+  hooks: string[];
+  outline_beats: string[];
+  proposed_blocks: Array<{
+    local_date: string;
+    start_min: number;
+    end_min: number;
+    title: string;
+  }>;
+  action_id: string | null;
+  summary: string;
+}
+
+export interface WeeklyReviewData {
+  start_date: string;
+  end_date: string;
+  next_monday: string;
+  deep_work_hours: number;
+  office_hours: number;
+  youtube_hours: number;
+  life_hours: number;
+  tasks_completed: number;
+  tasks_postponed: number;
+  completion_rate_pct: number;
+  videos_shipped: number;
+  videos_in_progress: number;
+  habit_completion_pct: number;
+  top_streak_habit: string | null;
+  top_bottleneck: string;
+  monday_carryover_candidates: Array<{
+    id: string;
+    title: string;
+    pillar: string;
+    priority_tier: string;
+    postpone_count: number;
+  }>;
+  spoken_summary: string;
+}

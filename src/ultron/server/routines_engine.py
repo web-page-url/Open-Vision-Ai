@@ -23,6 +23,9 @@ ALLOWED_STEP_TYPES = frozenset(
         "theme.set",
         "persona.set",
         "daypilot.focus.start",
+        "daypilot.focus.pause",
+        "daypilot.block.start",
+        "daypilot.quiet_hours.toggle",
         "daypilot.backup",
         "daypilot.briefing",
         "ultron.vram.free",
@@ -82,6 +85,26 @@ BUILTIN_ROUTINES: list[RoutineSpec] = [
                 args={"duration_min": 45, "label": "Deep Work"},
             ),
             RoutineStep(type="persona.set", args={"id": "jarvis"}),
+        ],
+    ),
+    RoutineSpec(
+        id="gym-mode",
+        name="Gym Mode",
+        description="Pause focus timer and log a 60m Gym life block starting now.",
+        triggers=[
+            "gym mode",
+            "i'm heading to the gym",
+            "heading to the gym",
+            "going to the gym",
+        ],
+        on_error="continue",
+        builtin=True,
+        steps=[
+            RoutineStep(type="daypilot.focus.pause", args={}),
+            RoutineStep(
+                type="daypilot.block.start",
+                args={"title": "Gym", "duration_min": 60, "category": "life"},
+            ),
         ],
     ),
     RoutineSpec(
@@ -193,6 +216,52 @@ def _default_executor(step: RoutineStep) -> dict[str, Any]:
             )
         )
         return {"session_id": sess.id, "label": sess.label, "status": sess.status}
+    if t == "daypilot.focus.pause":
+        from ultron.daypilot.models import FocusActionRequest
+        from ultron.daypilot.repo import get_daypilot_repo
+
+        repo = get_daypilot_repo()
+        active = repo.get_active_focus()
+        if not active or active.status != "running":
+            return {"paused": False, "reason": "no_running_session"}
+        sess = repo.focus_action(FocusActionRequest(action="pause"))
+        return {"paused": True, "session_id": sess.id if sess else None}
+    if t == "daypilot.block.start":
+        from datetime import date, datetime
+
+        from ultron.daypilot.models import TimeBlockCreate
+        from ultron.daypilot.repo import OverlapError, get_daypilot_repo
+
+        repo = get_daypilot_repo()
+        now = datetime.now()
+        start_m = now.hour * 60 + now.minute
+        dur = max(15, min(240, int(args.get("duration_min") or 60)))
+        end_m = min(1440, start_m + dur)
+        title = str(args.get("title") or "Focus Block")
+        category = str(args.get("category") or "life")
+        try:
+            blk = repo.create_block(
+                TimeBlockCreate(
+                    local_date=date.today().isoformat(),
+                    start_min=start_m,
+                    end_min=end_m,
+                    category=category,
+                    title=title,
+                    protected=False,
+                )
+            )
+            return {"block_id": blk.id, "title": blk.title}
+        except OverlapError:
+            return {"block_id": None, "skipped": "overlap"}
+    if t == "daypilot.quiet_hours.toggle":
+        from ultron.daypilot.models import SettingsPatch
+        from ultron.daypilot.repo import get_daypilot_repo
+
+        repo = get_daypilot_repo()
+        cur = repo.get_settings()
+        next_mode = not bool(cur.office_mode_active)
+        updated = repo.patch_settings(SettingsPatch(office_mode_active=next_mode))
+        return {"office_mode_active": updated.office_mode_active}
     if t == "daypilot.backup":
         from ultron.daypilot.backup import run_sqlite_backup
         from ultron.daypilot.repo import get_daypilot_repo

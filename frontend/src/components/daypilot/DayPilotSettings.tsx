@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Bell, Calendar, Database, Download, Lock, Palette, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ThemeSwitcher } from '../ThemeSwitcher';
+import { ExternalSyncCard } from './ExternalSyncCard';
+import { VoiceMacrosCard } from './VoiceMacrosCard';
 import {
   daypilotApi,
   type AIMode,
@@ -130,6 +132,9 @@ export function DayPilotSettings({ onChanged }: DayPilotSettingsProps) {
 
   return (
     <div className="space-y-4">
+      <ExternalSyncCard onSynced={() => { void load(); onChanged(); }} />
+      <VoiceMacrosCard />
+
       {/* Appearance & Themes */}
       <div
         className="rounded-xl p-4 space-y-3"
