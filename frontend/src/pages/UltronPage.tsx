@@ -691,12 +691,18 @@ export function UltronPage() {
     mic: { status: string; detail?: string };
   };
   const [brain, setBrain] = useState<Health | null>(null);
+  const [brainChecked, setBrainChecked] = useState(false);
   useEffect(() => {
     const load = () =>
       fetch(hub() + '/v1/ultron/health', { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
-        .then((d: Health | null) => d && setBrain(d))
-        .catch(() => undefined);
+        .then((d: Health | null) => {
+          if (d) setBrain(d);
+          setBrainChecked(true);
+        })
+        .catch(() => {
+          setBrainChecked(true);
+        });
     load();
     const id = setInterval(load, 15000);
     return () => clearInterval(id);
@@ -2783,7 +2789,23 @@ export function UltronPage() {
           <dl>
             <dt>Mode</dt>
             <dd title={brain ? brain.provider ?? undefined : undefined}>
-              {!brain ? 'checking…' : brain.mode === 'local' ? 'Local only' : brain.mode === 'cloud' ? `Cloud · ${brain.provider ?? 'provider'}` : brain.mode === 'hybrid' ? `Hybrid · local ${brain.local_model ?? 'fallback'}` : 'No brain reachable'}
+              {!brain
+                ? stats?.model
+                  ? stats.model.includes('/') || stats.model === 'ultron-free'
+                    ? 'Cloud'
+                    : `Local · ${stats.model}`
+                  : brainChecked
+                    ? settings.model === 'ultron-free'
+                      ? 'Cloud · auto-fallback'
+                      : 'Local only'
+                    : 'checking…'
+                : brain.mode === 'local'
+                  ? 'Local only'
+                  : brain.mode === 'cloud'
+                    ? `Cloud · ${brain.provider ?? 'provider'}`
+                    : brain.mode === 'hybrid'
+                      ? `Hybrid · local ${brain.local_model ?? 'fallback'}`
+                      : 'No brain reachable'}
             </dd>
             <dt>Model</dt>
             <dd title={stats?.model}>{stats?.model ? stats.model.split('/').pop() : settings.model === 'ultron-free' ? 'Cloud · auto-fallback' : 'Local only'}</dd>

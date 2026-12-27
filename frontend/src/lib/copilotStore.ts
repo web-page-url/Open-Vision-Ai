@@ -97,6 +97,9 @@ interface CopilotState {
   open: boolean;
   pinned: boolean;
   voiceReplyEnabled: boolean;
+  liveVoiceEnabled: boolean;
+  liveVoicePaused: boolean;
+  lastStatusText: string;
   activePersona: string;
   streaming: boolean;
   listening: boolean;
@@ -109,6 +112,10 @@ interface CopilotState {
   togglePinned: () => void;
   setVoiceReplyEnabled: (enabled: boolean) => void;
   toggleVoiceReply: () => void;
+  setLiveVoiceEnabled: (enabled: boolean) => void;
+  toggleLiveVoice: () => void;
+  setLiveVoicePaused: (paused: boolean) => void;
+  setLastStatusText: (text: string) => void;
   setActivePersona: (name: string) => void;
   setStreaming: (streaming: boolean) => void;
   setListening: (listening: boolean) => void;
@@ -132,6 +139,9 @@ export const useCopilotStore = create<CopilotState>((set, get) => ({
   open: false,
   pinned: initialPrefs.pinned,
   voiceReplyEnabled: initialPrefs.voiceReplyEnabled,
+  liveVoiceEnabled: false,
+  liveVoicePaused: false,
+  lastStatusText: '',
   activePersona: 'Ultron',
   streaming: false,
   listening: false,
@@ -160,6 +170,23 @@ export const useCopilotStore = create<CopilotState>((set, get) => ({
     savePrefs({ pinned: get().pinned, voiceReplyEnabled: next });
     set({ voiceReplyEnabled: next });
   },
+
+  setLiveVoiceEnabled: (liveVoiceEnabled) =>
+    set({
+      liveVoiceEnabled,
+      liveVoicePaused: false,
+      ...(liveVoiceEnabled ? {} : { lastStatusText: '' }),
+    }),
+  toggleLiveVoice: () => {
+    const next = !get().liveVoiceEnabled;
+    set({
+      liveVoiceEnabled: next,
+      liveVoicePaused: false,
+      ...(next ? {} : { lastStatusText: '' }),
+    });
+  },
+  setLiveVoicePaused: (liveVoicePaused) => set({ liveVoicePaused }),
+  setLastStatusText: (lastStatusText) => set({ lastStatusText }),
 
   setActivePersona: (activePersona) => set({ activePersona }),
   setStreaming: (streaming) => set({ streaming }),

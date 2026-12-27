@@ -211,6 +211,11 @@ export default function App() {
         e.preventDefault();
         useCopilotStore.getState().toggleOpen();
       }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'l') {
+        if (window.location.pathname.startsWith('/ultron')) return;
+        e.preventDefault();
+        useCopilotStore.getState().toggleLiveVoice();
+      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);

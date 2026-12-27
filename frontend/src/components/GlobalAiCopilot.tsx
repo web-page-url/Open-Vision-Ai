@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
+  AudioLines,
   Check,
   Loader2,
   Mic,
@@ -33,6 +34,8 @@ import {
   streamCopilotReply,
   type SpeechPlaybackHandle,
 } from '../lib/copilotStream';
+import { matchVoiceCommand } from '../lib/copilotVoiceNav';
+import { CopilotFloatingPill } from './CopilotFloatingPill';
 
 interface QuickPrompt {
   label: string;
@@ -161,6 +164,8 @@ export interface GlobalAiCopilotProps {
   /** Optional snapshot override for deterministic SSR rendering tests. */
   ssrSnapshot?: {
     open?: boolean;
+    liveVoiceEnabled?: boolean;
+    liveVoicePaused?: boolean;
     activePersona?: string;
     messages?: CopilotMessage[];
   };
@@ -173,6 +178,9 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
   const storeOpen = useCopilotStore((s) => s.open);
   const pinned = useCopilotStore((s) => s.pinned);
   const voiceReplyEnabled = useCopilotStore((s) => s.voiceReplyEnabled);
+  const storeLiveVoice = useCopilotStore((s) => s.liveVoiceEnabled);
+  const storeLivePaused = useCopilotStore((s) => s.liveVoicePaused);
+  const lastStatusText = useCopilotStore((s) => s.lastStatusText);
   const storePersona = useCopilotStore((s) => s.activePersona);
   const streaming = useCopilotStore((s) => s.streaming);
   const listening = useCopilotStore((s) => s.listening);
@@ -180,13 +188,19 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
   const storeMessages = useCopilotStore((s) => s.messages);
 
   const open = ssrSnapshot?.open ?? storeOpen;
+  const liveVoiceEnabled = ssrSnapshot?.liveVoiceEnabled ?? storeLiveVoice;
+  const liveVoicePaused = ssrSnapshot?.liveVoicePaused ?? storeLivePaused;
   const activePersona = ssrSnapshot?.activePersona ?? storePersona;
   const messages = ssrSnapshot?.messages ?? storeMessages;
 
   const setOpen = useCopilotStore((s) => s.setOpen);
   const toggleOpen = useCopilotStore((s) => s.toggleOpen);
+  const setPinned = useCopilotStore((s) => s.setPinned);
   const togglePinned = useCopilotStore((s) => s.togglePinned);
   const toggleVoiceReply = useCopilotStore((s) => s.toggleVoiceReply);
+  const setLiveVoiceEnabled = useCopilotStore((s) => s.setLiveVoiceEnabled);
+  const setLiveVoicePaused = useCopilotStore((s) => s.setLiveVoicePaused);
+  const setLastStatusText = useCopilotStore((s) => s.setLastStatusText);
   const setStreaming = useCopilotStore((s) => s.setStreaming);
   const setListening = useCopilotStore((s) => s.setListening);
   const setSpeaking = useCopilotStore((s) => s.setSpeaking);
@@ -211,8 +225,56 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recorderChunksRef = useRef<Blob[]>([]);
+  const restartTimerRef = useRef<number | null>(null);
+  const statusClearTimerRef = useRef<number | null>(null);
+  const silentEndsRef = useRef<number>(0);
+  const startListeningRef = useRef<() => Promise<void>>(async () => {});
 
   const screenCtx = getScreenContext(location.pathname);
+
+  const flashStatus = useCallback(
+    (text: string) => {
+      setLastStatusText(text);
+      if (statusClearTimerRef.current !== null) {
+        window.clearTimeout(statusClearTimerRef.current);
+      }
+      if (text) {
+        statusClearTimerRef.current = window.setTimeout(() => {
+          setLastStatusText('');
+          statusClearTimerRef.current = null;
+        }, 6000);
+      }
+    },
+    [setLastStatusText],
+  );
+
+  const clearRestartTimer = useCallback(() => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleLiveRestart = useCallback(
+    (delayMs: number) => {
+      clearRestartTimer();
+      restartTimerRef.current = window.setTimeout(() => {
+        restartTimerRef.current = null;
+        const st = useCopilotStore.getState();
+        if (
+          st.liveVoiceEnabled &&
+          !st.liveVoicePaused &&
+          !st.streaming &&
+          !st.speaking &&
+          !st.listening &&
+          (typeof document === 'undefined' || !document.hidden)
+        ) {
+          void startListeningRef.current();
+        }
+      }, delayMs);
+    },
+    [clearRestartTimer],
+  );
 
   // Auto-scroll message feed when messages change
   useEffect(() => {
@@ -272,6 +334,10 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
   // Clean up mic / audio / streams on unmount
   useEffect(() => {
     return () => {
+      clearRestartTimer();
+      if (statusClearTimerRef.current !== null) {
+        window.clearTimeout(statusClearTimerRef.current);
+      }
       streamAbortRef.current?.abort();
       speechHandleRef.current?.stop();
       if (recognitionRef.current) {
@@ -283,7 +349,46 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
       }
       void setCopilotPresence(false);
     };
-  }, []);
+  }, [clearRestartTimer]);
+
+  // Pause Live Voice cleanly when browser tab is hidden, resume on return
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVis = () => {
+      const st = useCopilotStore.getState();
+      if (!st.liveVoiceEnabled) return;
+      if (document.hidden) {
+        clearRestartTimer();
+        stopListening();
+      } else if (!st.liveVoicePaused && !st.streaming && !st.speaking) {
+        scheduleLiveRestart(400);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [clearRestartTimer, scheduleLiveRestart, stopListening]);
+
+  // React to liveVoiceEnabled / liveVoicePaused store toggles (including Alt+L)
+  useEffect(() => {
+    if (!storeLiveVoice) {
+      clearRestartTimer();
+      stopListening();
+      return;
+    }
+    if (storeLivePaused) {
+      clearRestartTimer();
+      stopListening();
+      return;
+    }
+    if (!getSpeechRecognitionCtor()) {
+      toast.error('Continuous Live Voice requires browser SpeechRecognition. Use the mic button for push-to-talk.');
+      setLiveVoiceEnabled(false);
+      return;
+    }
+    if (!useCopilotStore.getState().listening && !useCopilotStore.getState().streaming && !useCopilotStore.getState().speaking) {
+      scheduleLiveRestart(120);
+    }
+  }, [storeLiveVoice, storeLivePaused, clearRestartTimer, scheduleLiveRestart, setLiveVoiceEnabled, stopListening]);
 
   const sendPrompt = useCallback(
     async (rawText: string, opts: { spoken?: boolean } = {}) => {
@@ -295,6 +400,62 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
       setInterimTranscript('');
 
       const spoken = Boolean(opts.spoken);
+      const liveNow = useCopilotStore.getState().liveVoiceEnabled;
+
+      // Handle instant cross-page voice navigation & copilot controls locally
+      const voiceCmd = matchVoiceCommand(text);
+      if (voiceCmd) {
+        if (voiceCmd.type === 'live_voice') {
+          if (voiceCmd.action === 'stop') {
+            setLiveVoiceEnabled(false);
+            stopListening();
+            toast.info('Live Voice stopped');
+          } else {
+            setLiveVoicePaused(true);
+            stopListening();
+            flashStatus('Live Voice paused');
+          }
+          return;
+        }
+        if (voiceCmd.type === 'drawer') {
+          if (voiceCmd.action === 'open') setOpen(true);
+          else if (voiceCmd.action === 'close') setOpen(false);
+          else if (voiceCmd.action === 'pin') setPinned(true);
+          else if (voiceCmd.action === 'unpin') setPinned(false);
+          flashStatus(`Copilot ${voiceCmd.action}ed`);
+          if (liveNow && !useCopilotStore.getState().liveVoicePaused) {
+            scheduleLiveRestart(350);
+          }
+          return;
+        }
+        if (voiceCmd.type === 'navigate') {
+          if (voiceCmd.path === '/ultron') {
+            clearRestartTimer();
+            setLiveVoiceEnabled(false);
+            stopListening();
+            setOpen(false);
+            navigate('/ultron');
+            return;
+          }
+          navigate(voiceCmd.path);
+          flashStatus(`Opened ${voiceCmd.label}`);
+          if (spoken || liveNow || useCopilotStore.getState().voiceReplyEnabled) {
+            speechHandleRef.current = speakCopilotText(`Opening ${voiceCmd.label}.`, {
+              onStart: () => setSpeaking(true),
+              onEnd: () => {
+                setSpeaking(false);
+                if (useCopilotStore.getState().liveVoiceEnabled && !useCopilotStore.getState().liveVoicePaused) {
+                  scheduleLiveRestart(450);
+                }
+              },
+            });
+          } else if (liveNow && !useCopilotStore.getState().liveVoicePaused) {
+            scheduleLiveRestart(350);
+          }
+          return;
+        }
+      }
+
       const userMsg: CopilotMessage = {
         id: makeCopilotId(),
         role: 'user',
@@ -363,18 +524,34 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
           dispatchDayPilotRefresh();
         }
 
-        const shouldSpeak = spoken || useCopilotStore.getState().voiceReplyEnabled;
+        const shouldSpeak =
+          spoken ||
+          useCopilotStore.getState().liveVoiceEnabled ||
+          useCopilotStore.getState().voiceReplyEnabled;
+        if (finalText.trim()) {
+          flashStatus(finalText.trim().split('\n')[0].slice(0, 110));
+        }
         if (shouldSpeak && finalText.trim()) {
           speechHandleRef.current = speakCopilotText(finalText, {
             onStart: () => setSpeaking(true),
-            onEnd: () => setSpeaking(false),
+            onEnd: () => {
+              setSpeaking(false);
+              if (useCopilotStore.getState().liveVoiceEnabled && !useCopilotStore.getState().liveVoicePaused) {
+                scheduleLiveRestart(450);
+              }
+            },
           });
+        } else if (useCopilotStore.getState().liveVoiceEnabled && !useCopilotStore.getState().liveVoicePaused) {
+          scheduleLiveRestart(400);
         }
       } catch (err) {
         markToolsDone(assistantId);
         if ((err as { name?: string })?.name !== 'AbortError') {
           const msg = err instanceof Error ? err.message : 'Unable to reach AI backend';
           setMessageError(assistantId, msg);
+          if (useCopilotStore.getState().liveVoiceEnabled && !useCopilotStore.getState().liveVoicePaused) {
+            scheduleLiveRestart(900);
+          }
         }
       } finally {
         streamAbortRef.current = null;
@@ -386,14 +563,23 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
       addMessage,
       addToolBadge,
       appendAssistantText,
+      clearRestartTimer,
+      flashStatus,
       markLatestPendingActionApplied,
       markToolsDone,
+      navigate,
+      scheduleLiveRestart,
       screenCtx.route,
       screenCtx.screen,
       setAssistantPersona,
+      setLiveVoiceEnabled,
+      setLiveVoicePaused,
       setMessageError,
+      setOpen,
+      setPinned,
       setSpeaking,
       setStreaming,
+      stopListening,
       stopSpeaking,
     ],
   );
@@ -427,6 +613,7 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
           const code = ev?.error ?? '';
           if (code === 'not-allowed' || code === 'service-not-allowed') {
             toast.error('Microphone permission denied. You can still type below.');
+            setLiveVoiceEnabled(false);
           }
           setListening(false);
           setInterimTranscript('');
@@ -440,7 +627,15 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
           const spokenText = finalBuffer.trim();
           setInterimTranscript('');
           if (spokenText) {
+            silentEndsRef.current = 0;
             void sendPrompt(spokenText, { spoken: true });
+          } else {
+            const st = useCopilotStore.getState();
+            if (st.liveVoiceEnabled && !st.liveVoicePaused && !st.streaming && !st.speaking) {
+              silentEndsRef.current += 1;
+              const backoff = silentEndsRef.current >= 2 ? 1200 : 350;
+              scheduleLiveRestart(backoff);
+            }
           }
         };
 
@@ -491,7 +686,11 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
       setListening(false);
       void setCopilotPresence(false);
     }
-  }, [sendPrompt, setListening, stopSpeaking]);
+  }, [scheduleLiveRestart, sendPrompt, setListening, setLiveVoiceEnabled, stopSpeaking]);
+
+  useEffect(() => {
+    startListeningRef.current = startListening;
+  }, [startListening]);
 
   const toggleMic = useCallback(() => {
     if (listening) {
@@ -569,6 +768,18 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
   const drawerClass = pinned
     ? 'fixed top-0 right-0 h-full w-full sm:w-[400px] xl:static xl:w-[400px] xl:shrink-0 z-50 xl:z-20 flex flex-col transition-transform duration-200 ease-out'
     : 'fixed top-0 right-0 h-full w-full sm:w-[400px] md:w-[420px] z-50 flex flex-col shadow-2xl transition-transform duration-200 ease-out';
+
+  let latestPendingAction: CopilotActionCard | null = null;
+  for (let i = messages.length - 1; i >= 0 && !latestPendingAction; i--) {
+    const acts = messages[i].actions;
+    if (!acts?.length) continue;
+    for (let j = acts.length - 1; j >= 0; j--) {
+      if (acts[j].status === 'pending') {
+        latestPendingAction = acts[j];
+        break;
+      }
+    }
+  }
 
   return (
     <>
@@ -670,6 +881,34 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
+                onClick={() => {
+                  if (liveVoiceEnabled) {
+                    setLiveVoiceEnabled(false);
+                    stopListening();
+                  } else {
+                    setLiveVoiceEnabled(true);
+                  }
+                }}
+                title={
+                  liveVoiceEnabled
+                    ? 'End continuous Live Voice (Alt+L)'
+                    : 'Start hands-free Live Voice across pages (Alt+L)'
+                }
+                aria-label={liveVoiceEnabled ? 'End Live Voice' : 'Start Live Voice'}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors"
+                style={{
+                  color: liveVoiceEnabled ? '#fff' : 'var(--color-text-secondary)',
+                  background: liveVoiceEnabled
+                    ? 'var(--color-accent)'
+                    : 'var(--color-bg-tertiary)',
+                }}
+              >
+                <AudioLines size={13} className={liveVoiceEnabled && !liveVoicePaused ? 'animate-pulse' : ''} />
+                <span>Live</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={toggleVoiceReply}
                 title={voiceReplyEnabled ? 'Mute voice replies' : 'Speak replies aloud'}
                 aria-label={voiceReplyEnabled ? 'Mute voice replies' : 'Speak replies aloud'}
@@ -703,6 +942,9 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
               <button
                 type="button"
                 onClick={() => {
+                  clearRestartTimer();
+                  setLiveVoiceEnabled(false);
+                  stopListening();
                   setOpen(false);
                   navigate('/ultron');
                 }}
@@ -1079,6 +1321,38 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
             </div>
           </div>
         </aside>
+      )}
+
+      {/* Floating Mini Voice Pill when drawer is collapsed while Live Voice or TTS is active */}
+      {!open && (liveVoiceEnabled || speaking) && (
+        <CopilotFloatingPill
+          personaName={activePersona}
+          listening={listening}
+          streaming={streaming}
+          speaking={speaking}
+          paused={liveVoicePaused}
+          interimTranscript={interimTranscript}
+          statusText={lastStatusText}
+          pendingAction={latestPendingAction}
+          onTogglePause={() => {
+            if (liveVoicePaused) {
+              setLiveVoicePaused(false);
+            } else {
+              setLiveVoicePaused(true);
+              stopListening();
+            }
+          }}
+          onStopSpeaking={stopSpeaking}
+          onOpenDrawer={() => setOpen(true)}
+          onEndLiveVoice={() => {
+            clearRestartTimer();
+            stopSpeaking();
+            stopListening();
+            setLiveVoiceEnabled(false);
+          }}
+          onApplyAction={(card) => void handleApplyAction(card)}
+          onDismissAction={(card) => void handleDismissAction(card)}
+        />
       )}
     </>
   );

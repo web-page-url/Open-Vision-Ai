@@ -130,4 +130,43 @@ describe('GlobalAiCopilot', () => {
     expect(getScreenContext('/settings').screen).toBe('Settings');
     expect(getScreenContext('/').screen).toBe('Chat');
   });
+
+  it('renders the floating mini voice pill with inline action buttons when collapsed and Live Voice is active', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/dashboard']}>
+        <GlobalAiCopilot
+          ssrSnapshot={{
+            open: false,
+            liveVoiceEnabled: true,
+            liveVoicePaused: false,
+            activePersona: 'E.D.I.T.H.',
+            messages: [
+              {
+                id: 'a2',
+                role: 'assistant',
+                text: 'Ready to add Gym?',
+                timestamp: 1002,
+                actions: [
+                  {
+                    id: 'pill_card',
+                    action_id: 'act_pill_1',
+                    action_type: 'create_block',
+                    title: 'Gym (18:00–19:00)',
+                    summary: 'Gym block',
+                    status: 'pending',
+                  },
+                ],
+              },
+            ],
+          }}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(html).toContain('aria-label="Live Voice Copilot"');
+    expect(html).toContain('Gym (18:00–19:00)');
+    expect(html).toContain('Apply');
+    expect(html).toContain('Dismiss');
+    expect(html).toContain('End Live Voice');
+  });
 });
