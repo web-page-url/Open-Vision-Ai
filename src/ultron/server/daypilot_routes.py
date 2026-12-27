@@ -1007,3 +1007,84 @@ def export_backup_route(req: _ExportRequest, request: Request) -> dict[str, Any]
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"format": req.format, "filename": filename, "content": content}
+
+
+@daypilot_router.post("/undo")
+def undo_last_voice_action(request: Request) -> dict[str, Any]:
+    check_ultron_request(request)
+    from ultron.daypilot.brain_bridge import apply_last_voice_undo
+
+    return apply_last_voice_undo(repo=get_daypilot_repo())
+
+
+class _BriefingAckRequest(BaseModel):
+    status: str = "spoken"
+    snooze_min: int = 15
+    kind: str | None = None
+    ref_key: str | None = None
+
+
+@daypilot_router.get("/briefing/due")
+def get_due_briefing_route(request: Request) -> dict[str, Any]:
+    check_ultron_request(request)
+    from ultron.daypilot.briefings import get_due_briefing
+
+    return {"briefing": get_due_briefing(get_daypilot_repo())}
+
+
+@daypilot_router.post("/briefing/{briefing_id}/ack")
+def ack_briefing_route(
+    briefing_id: str, req: _BriefingAckRequest, request: Request
+) -> dict[str, Any]:
+    check_ultron_request(request, json_body=True)
+    from ultron.daypilot.briefings import ack_briefing
+
+    try:
+        return ack_briefing(
+            get_daypilot_repo(),
+            briefing_id,
+            status=req.status,
+            snooze_min=req.snooze_min,
+            kind=req.kind,
+            ref_key=req.ref_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class _ExternalSyncRequest(BaseModel):
+    source: str = "google"
+    conflict_policy: str = "external_wins_meetings"
+    sync_token: str | None = None
+    events: list[dict[str, Any]] = []
+
+
+@daypilot_router.get("/sync/status")
+def external_sync_status_route(
+    request: Request, source: str = Query(default="google")
+) -> dict[str, Any]:
+    check_ultron_request(request)
+    from ultron.daypilot.external_sync import get_sync_status
+
+    return get_sync_status(get_daypilot_repo(), source=source)
+
+
+@daypilot_router.post("/sync/reconcile")
+def external_sync_reconcile_route(
+    req: _ExternalSyncRequest, request: Request
+) -> dict[str, Any]:
+    check_ultron_request(request, json_body=True)
+    from ultron.daypilot.external_sync import ExternalEvent, reconcile_external_events
+
+    parsed = [ExternalEvent.model_validate(e) for e in req.events]
+    return reconcile_external_events(
+        get_daypilot_repo(),
+        parsed,
+        source=req.source,
+        conflict_policy=(
+            "local_wins"
+            if req.conflict_policy == "local_wins"
+            else "external_wins_meetings"
+        ),
+        sync_token=req.sync_token,
+    )

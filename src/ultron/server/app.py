@@ -483,12 +483,20 @@ def create_app(
     app.include_router(research_router)
     app.include_router(analytics_router)
     from ultron import ultron_voice
+    from ultron.memory.local_rag import rag_router
     from ultron.server import app_tracker, assistant_tools
     from ultron.server.daypilot_routes import daypilot_router
+    from ultron.server.health_center import health_router
+    from ultron.server.routines_engine import routines_router
+    from ultron.server.screen_memory import screen_memory_router
     from ultron.server.ultron_brain import ultron_router
 
     app.include_router(ultron_router)
     app.include_router(daypilot_router)
+    app.include_router(routines_router)
+    app.include_router(rag_router)
+    app.include_router(screen_memory_router)
+    app.include_router(health_router)
     ultron_voice.warm()  # first spoken reply otherwise waits on scipy's import
     app_tracker.start()  # Windows app-usage sampler (app names only, local DB)
     assistant_tools.start()  # reminders + daily morning brief

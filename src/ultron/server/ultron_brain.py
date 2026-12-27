@@ -811,8 +811,14 @@ def _modules() -> tuple[Any, ...]:
 
 def _all_tools() -> list[dict[str, Any]]:
     from ultron.daypilot.brain_bridge import DAYPILOT_TOOLS
+    from ultron.memory.local_rag import RAG_TOOLS
 
-    return TOOLS + [t for m in _modules() for t in m.TOOLS] + DAYPILOT_TOOLS
+    return (
+        TOOLS
+        + [t for m in _modules() for t in m.TOOLS]
+        + DAYPILOT_TOOLS
+        + RAG_TOOLS
+    )
 
 
 _TOOLS_LOCK = threading.Lock()  # two quick clicks in the HUD must not lose one
@@ -1412,6 +1418,15 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
             return untrusted.format(
                 "weather service", json.dumps(get_weather(args.get("location", "")))
             )
+        if name == "search_notes":
+            from ultron.memory.local_rag import get_local_rag
+
+            hits = get_local_rag().search(
+                str(args.get("query") or ""),
+                folder=args.get("folder"),
+                top_k=int(args.get("top_k") or 5),
+            )
+            return json.dumps({"results": hits}, ensure_ascii=False)
         if name.startswith("daypilot_"):
             from ultron.daypilot.brain_bridge import daypilot_tool_dispatch
 
@@ -2545,6 +2560,9 @@ def _reply_events_raw(
 
         dp_short = detect_deterministic_voice_shortcut(last)
         if dp_short is not None:
+            if dp_short.get("immediate"):
+                yield dp_short["spoken"]
+                return
             _DRAFTS[conv] = {
                 "kind": "daypilot",
                 "action_id": dp_short["action_id"],
@@ -2557,6 +2575,20 @@ def _reply_events_raw(
             return
     except Exception:
         logger.debug("daypilot voice shortcut skipped", exc_info=True)
+
+    try:
+        from ultron.server.routines_engine import match_routine_trigger, run_routine
+
+        routine = match_routine_trigger(last)
+        if routine is not None and not routine.requires_confirmation():
+            r_res = run_routine(routine)
+            ok_steps = sum(1 for s in r_res["steps"] if s["status"] == "ok")
+            yield (
+                f"{routine.name} activated ({ok_steps}/{len(r_res['steps'])} steps complete)."
+            )
+            return
+    except Exception:
+        logger.debug("routine trigger skipped", exc_info=True)
 
     council = parse_council_request(last)
     if council is not None:

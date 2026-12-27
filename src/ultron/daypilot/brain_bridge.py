@@ -11,17 +11,120 @@ Provides:
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
-from datetime import date, timedelta
+import threading
+import time
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from ultron.daypilot.coach import rank_next_action
 from ultron.daypilot.indicators import compute_friction_radar, compute_indicators
+from ultron.daypilot.models import (
+    FocusActionRequest,
+    FocusStartRequest,
+    TaskUpdate,
+    TimeBlockUpdate,
+)
 from ultron.daypilot.privacy import Egress, is_career_record, sanitize_for_ai
-from ultron.daypilot.repo import DayPilotRepo, get_daypilot_repo
+from ultron.daypilot.repo import DayPilotRepo, OverlapError, get_daypilot_repo
 from ultron.daypilot.schedule import local_today_str
-from ultron.daypilot.sleep import evaluate_sleep
+from ultron.daypilot.sleep import evaluate_sleep, parse_hhmm
+
+_UNDO_LOCK = threading.Lock()
+_UNDO_STACK: list[dict[str, Any]] = []
+UNDO_TTL_SECONDS = 300.0
+
+
+def record_voice_undo(entry: dict[str, Any]) -> None:
+    """Push a reversible voice mutation onto the 5-minute undo stack."""
+    now = time.time()
+    with _UNDO_LOCK:
+        _UNDO_STACK[:] = [
+            item
+            for item in _UNDO_STACK
+            if now - float(item.get("ts", 0)) <= UNDO_TTL_SECONDS
+        ]
+        _UNDO_STACK.append({**entry, "ts": now})
+        if len(_UNDO_STACK) > 25:
+            del _UNDO_STACK[:-25]
+
+
+def apply_last_voice_undo(*, repo: DayPilotRepo | None = None) -> dict[str, Any]:
+    """Revert the most recent reversible DayPilot voice mutation within 5 minutes."""
+    now = time.time()
+    with _UNDO_LOCK:
+        _UNDO_STACK[:] = [
+            item
+            for item in _UNDO_STACK
+            if now - float(item.get("ts", 0)) <= UNDO_TTL_SECONDS
+        ]
+        if not _UNDO_STACK:
+            return {"undone": False, "reason": "Nothing recent to undo."}
+        entry = _UNDO_STACK.pop()
+
+    r = repo or get_daypilot_repo()
+    kind = entry.get("kind")
+    if kind == "task_status":
+        updated = r.update_task(
+            entry["task_id"], TaskUpdate(status=entry["prev_status"])
+        )
+        return {
+            "undone": True,
+            "kind": kind,
+            "summary": f"Restored '{updated.title}' back to {updated.status}.",
+        }
+    if kind == "block_time":
+        updated = r.update_block(
+            entry["block_id"],
+            TimeBlockUpdate(
+                start_min=int(entry["prev_start_min"]),
+                end_min=int(entry["prev_end_min"]),
+            ),
+        )
+        return {
+            "undone": True,
+            "kind": kind,
+            "summary": (
+                f"Restored '{updated.title}' back to "
+                f"{_fmt_hhmm(updated.start_min)}-{_fmt_hhmm(updated.end_min)}."
+            ),
+        }
+    return {"undone": False, "reason": f"Unsupported undo kind: {kind}"}
+
+
+def _fmt_hhmm(minutes: int) -> str:
+    h, m = divmod(max(0, min(1440, int(minutes))), 60)
+    return f"{h:02d}:{m:02d}"
+
+
+def _find_free_slots(
+    blocks: list[Any], *, min_duration_min: int = 30
+) -> list[tuple[int, int]]:
+    """Return available (start_min, end_min) gaps between 06:00 and 23:30."""
+    day_start, day_end = 6 * 60, 23 * 60 + 30
+    ordered = sorted(blocks, key=lambda b: (b.start_min, b.end_min))
+    cursor = day_start
+    slots: list[tuple[int, int]] = []
+    for b in ordered:
+        if b.end_min <= cursor:
+            continue
+        if b.start_min - cursor >= min_duration_min:
+            slots.append((cursor, b.start_min))
+        cursor = max(cursor, b.end_min)
+    if day_end - cursor >= min_duration_min:
+        slots.append((cursor, day_end))
+    return slots
+
+
+def _now_minutes(tz_name: str) -> int:
+    try:
+        now = datetime.now(ZoneInfo(tz_name))
+    except Exception:
+        now = datetime.now()
+    return now.hour * 60 + now.minute
 
 _DP_QUERY_RE = re.compile(
     r"\b("
@@ -45,6 +148,9 @@ DAYPILOT_TOOL_NAMES = frozenset(
         "daypilot_insights_summary",
         "daypilot_propose_action",
         "daypilot_propose_day_plan",
+        "daypilot_focus_control",
+        "daypilot_quick_reschedule",
+        "daypilot_complete_task",
     }
 )
 
@@ -182,6 +288,64 @@ DAYPILOT_TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "daypilot_focus_control",
+            "description": (
+                "Control the active DayPilot focus timer immediately: "
+                "start, pause, resume, complete, or cancel."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["start", "pause", "resume", "complete", "cancel"],
+                    },
+                    "duration_min": {"type": "integer"},
+                    "label": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "daypilot_quick_reschedule",
+            "description": (
+                "Shift or move a DayPilot time block today by shift_minutes or to "
+                "new_start_hhmm (HH:MM). Checks overlaps and supports 5-minute undo."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "block_id_or_title": {"type": "string"},
+                    "shift_minutes": {"type": "integer"},
+                    "new_start_hhmm": {"type": "string"},
+                },
+                "required": ["block_id_or_title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "daypilot_complete_task",
+            "description": (
+                "Mark an unambiguous open DayPilot task as done by ID or title. "
+                "Rejects ambiguous matches and supports 5-minute undo."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task_id_or_title": {"type": "string"},
+                },
+                "required": ["task_id_or_title"],
+            },
+        },
+    },
 ]
 
 
@@ -279,6 +443,86 @@ def detect_deterministic_voice_shortcut(
                 "Ready to enable Light Evening Mode and cap creator work at 90 "
                 "minutes to protect your bedtime. Say yes to apply."
             ),
+        }
+
+    m_focus_act = re.search(
+        r"\b(pause|resume|stop|cancel|finish|complete)\s+(?:the\s+|my\s+)?focus(?:\s+(?:timer|sprint))?\b",
+        lower,
+    )
+    if m_focus_act:
+        raw_act = m_focus_act.group(1)
+        mapped = {
+            "pause": "pause",
+            "resume": "resume",
+            "stop": "cancel",
+            "cancel": "cancel",
+            "finish": "complete",
+            "complete": "complete",
+        }[raw_act]
+        active = r.get_active_focus()
+        if active is None:
+            return {
+                "immediate": True,
+                "kind": "focus_control",
+                "spoken": "There is no active focus timer right now.",
+            }
+        updated = r.update_focus(
+            FocusActionRequest(action=mapped, session_id=active.id)  # type: ignore[arg-type]
+        )
+        return {
+            "immediate": True,
+            "kind": "focus_control",
+            "spoken": f"Focus timer '{updated.label}' is now {updated.status}.",
+        }
+
+    if re.search(
+        r"\bwhat(?:'s|\s+is)\s+next(?:\s+(?:today|on\s+my\s+schedule|in\s+daypilot))?\b",
+        lower,
+    ):
+        now_m = _now_minutes(settings.timezone)
+        blocks = sorted(r.list_blocks(local_date=today), key=lambda b: b.start_min)
+        upcoming = [b for b in blocks if b.end_min > now_m]
+        active = r.get_active_focus()
+        parts: list[str] = []
+        if active is not None and active.status in ("running", "paused"):
+            rem_min = max(1, (active.remaining_sec + 59) // 60)
+            parts.append(
+                f"Active focus sprint: {active.label} ({rem_min} minutes left)."
+            )
+        if upcoming:
+            nxt_b = upcoming[0]
+            parts.append(
+                f"Next block: {nxt_b.title} from "
+                f"{_fmt_hhmm(nxt_b.start_min)} to {_fmt_hhmm(nxt_b.end_min)}."
+            )
+        else:
+            today_tasks = [
+                t
+                for t in r.list_tasks()
+                if t.scheduled_date == today and t.status not in ("done", "archived")
+            ]
+            nxt_t, _ = rank_next_action(
+                today_tasks, heavy_workday=settings.heavy_workday_mode
+            )
+            if nxt_t:
+                parts.append(f"No more blocks today. Top open task: {nxt_t.title}.")
+            else:
+                parts.append("Your schedule is clear for the rest of today.")
+        return {
+            "immediate": True,
+            "kind": "whats_next",
+            "spoken": " ".join(parts),
+        }
+
+    if re.search(
+        r"\bundo\s+(?:that|last)\s+daypilot(?:\s+(?:action|change|edit))?\b",
+        lower,
+    ):
+        res = apply_last_voice_undo(repo=r)
+        return {
+            "immediate": True,
+            "kind": "undo",
+            "spoken": res.get("summary") or res.get("reason") or "Nothing to undo.",
         }
 
     return None
@@ -581,6 +825,157 @@ def daypilot_tool_dispatch(
             "summary": act.summary,
             "status": act.status,
             "action": act.model_dump(),
+        }
+
+    if name == "daypilot_focus_control":
+        act_name = str(args.get("action") or "").lower().strip()
+        if act_name == "start":
+            mins = max(1, min(180, int(args.get("duration_min") or 25)))
+            label = str(args.get("label") or "Deep Focus").strip()[:200] or "Deep Focus"
+            sess = r.start_focus(FocusStartRequest(label=label, target_min=mins))
+            return {
+                "ok": True,
+                "status": sess.status,
+                "session_id": sess.id,
+                "label": sess.label,
+                "target_min": mins,
+            }
+        if act_name in ("pause", "resume", "complete", "cancel"):
+            active = r.get_active_focus()
+            if active is None:
+                return {"ok": False, "error": "No active focus session."}
+            updated = r.update_focus(
+                FocusActionRequest(action=act_name, session_id=active.id)  # type: ignore[arg-type]
+            )
+            return {
+                "ok": True,
+                "status": updated.status,
+                "session_id": updated.id,
+                "label": updated.label,
+            }
+        return {"ok": False, "error": f"Unknown focus action: {act_name}"}
+
+    if name == "daypilot_quick_reschedule":
+        query = str(args.get("block_id_or_title") or "").strip()
+        if not query:
+            return {"ok": False, "error": "block_id_or_title is required."}
+        today = local_today_str(settings.timezone)
+        blocks = r.list_blocks(local_date=today)
+        q_low = query.lower()
+        target = next((b for b in blocks if b.id == query), None)
+        if target is None:
+            scored = [
+                (difflib.SequenceMatcher(None, q_low, b.title.lower()).ratio(), b)
+                for b in blocks
+            ]
+            exact_sub = [b for b in blocks if q_low in b.title.lower()]
+            if len(exact_sub) == 1:
+                target = exact_sub[0]
+            elif scored:
+                scored.sort(key=lambda pair: pair[0], reverse=True)
+                if scored[0][0] >= 0.75:
+                    target = scored[0][1]
+        if target is None:
+            return {
+                "ok": False,
+                "error": f"No time block matching '{query}' found today.",
+            }
+        dur = target.end_min - target.start_min
+        if args.get("new_start_hhmm"):
+            new_start = parse_hhmm(str(args["new_start_hhmm"]))
+        else:
+            shift = int(args.get("shift_minutes") or 30)
+            new_start = max(0, min(1440 - dur, target.start_min + shift))
+        new_end = min(1440, new_start + dur)
+        prev_start, prev_end = target.start_min, target.end_min
+        try:
+            updated = r.update_block(
+                target.id,
+                TimeBlockUpdate(start_min=new_start, end_min=new_end),
+            )
+        except OverlapError as exc:
+            free = _find_free_slots(blocks, min_duration_min=dur)
+            return {
+                "ok": False,
+                "conflict": exc.conflict.message,
+                "suggested_free_slots": [
+                    {"start": _fmt_hhmm(s), "end": _fmt_hhmm(e)}
+                    for s, e in free[:3]
+                ],
+            }
+        record_voice_undo(
+            {
+                "kind": "block_time",
+                "block_id": updated.id,
+                "prev_start_min": prev_start,
+                "prev_end_min": prev_end,
+            }
+        )
+        return {
+            "ok": True,
+            "block_id": updated.id,
+            "title": updated.title,
+            "start": _fmt_hhmm(updated.start_min),
+            "end": _fmt_hhmm(updated.end_min),
+            "undo_available": True,
+        }
+
+    if name == "daypilot_complete_task":
+        query = str(args.get("task_id_or_title") or "").strip()
+        if not query:
+            return {"ok": False, "error": "task_id_or_title is required."}
+        strip_career = egress == "cloud" and not settings.allow_cloud_career_context
+        open_tasks = [
+            t
+            for t in r.list_tasks()
+            if t.status not in ("done", "archived")
+            and not (strip_career and is_career_record(t))
+        ]
+        target = next((t for t in open_tasks if t.id == query), None)
+        if target is None:
+            q_low = query.lower()
+            exact_sub = [t for t in open_tasks if q_low in t.title.lower()]
+            if len(exact_sub) == 1:
+                target = exact_sub[0]
+            elif len(exact_sub) > 1:
+                return {
+                    "ok": False,
+                    "ambiguous": True,
+                    "candidates": [t.title for t in exact_sub[:5]],
+                    "error": "Multiple open tasks match. Please specify which one.",
+                }
+            else:
+                scored = [
+                    (difflib.SequenceMatcher(None, q_low, t.title.lower()).ratio(), t)
+                    for t in open_tasks
+                ]
+                scored.sort(key=lambda pair: pair[0], reverse=True)
+                if scored and scored[0][0] >= 0.85:
+                    if len(scored) > 1 and scored[1][0] >= 0.85:
+                        return {
+                            "ok": False,
+                            "ambiguous": True,
+                            "candidates": [t.title for _, t in scored[:3]],
+                            "error": "Multiple open tasks match closely.",
+                        }
+                    target = scored[0][1]
+        if target is None:
+            return {"ok": False, "error": f"No open task matching '{query}'."}
+        prev_status = target.status
+        updated = r.update_task(target.id, TaskUpdate(status="done"))
+        record_voice_undo(
+            {
+                "kind": "task_status",
+                "task_id": updated.id,
+                "prev_status": prev_status,
+            }
+        )
+        return {
+            "ok": True,
+            "task_id": updated.id,
+            "title": updated.title,
+            "status": updated.status,
+            "undo_available": True,
         }
 
     return {"error": f"Unknown DayPilot tool: {name}"}

@@ -17,6 +17,8 @@ import { NeuralOrb } from '../lib/neuralOrb';
 import { UltronTour, VOICE, type TourPersona } from '../components/UltronTour';
 import { CouncilStage } from '../components/CouncilStage';
 import { HudCommandPalette, type PaletteItem } from '../components/HudCommandPalette';
+import { PersonaStudioModal } from '../components/PersonaStudioModal';
+import { HealthCenterDrawer } from '../components/HealthCenterDrawer';
 import { HudFocusPill } from '../components/daypilot/HudFocusPill';
 import { daypilotApi } from '../lib/daypilotApi';
 import { PhoneHud, useBack, type Sheet } from '../components/PhoneHud';
@@ -396,6 +398,8 @@ export function UltronPage() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>('menu'); // phone
   const [showPalette, setShowPalette] = useState(false);
+  const [showPersonaStudio, setShowPersonaStudio] = useState(false);
+  const [showHealthDrawer, setShowHealthDrawer] = useState(false);
   const [stoppingLocal, setStoppingLocal] = useState(false);
   const [localStopMsg, setLocalStopMsg] = useState('');
   const stopLocalLlm = useCallback(async () => {
@@ -3721,6 +3725,50 @@ export function UltronPage() {
               onSelect: () => setShowRoster(true),
             },
             {
+              id: 'act-persona-studio',
+              group: 'Mindspace',
+              label: 'Open Custom Persona Studio',
+              hint: 'Design a custom persona with voice, chime, color, and hologram look',
+              keywords: 'persona studio create custom voice avatar',
+              onSelect: () => setShowPersonaStudio(true),
+            },
+            {
+              id: 'act-health-center',
+              group: 'System',
+              label: 'Open Health & Control Center',
+              hint: 'Inspect brain mode, DayPilot DB integrity, RAG, and Free VRAM',
+              keywords: 'health status diagnostics backup vram rag',
+              onSelect: () => setShowHealthDrawer(true),
+            },
+            {
+              id: 'routine-focus-mode',
+              group: 'Routines',
+              label: 'Run Routine: Focus Mode',
+              hint: 'Obsidian theme + 45m focus sprint + J.A.R.V.I.S.',
+              keywords: 'routine macro focus mode deep work',
+              onSelect: () => {
+                void fetch('/v1/ultron/routines/focus-mode/run', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ dry_run: false }),
+                }).then(() => window.dispatchEvent(new Event('daypilot:refresh'))).catch(() => undefined);
+              },
+            },
+            {
+              id: 'routine-shutdown-mode',
+              group: 'Routines',
+              label: 'Run Routine: Shutdown Mode',
+              hint: 'Backup DayPilot SQLite + Free Ollama GPU VRAM',
+              keywords: 'routine macro shutdown backup vram wind down',
+              onSelect: () => {
+                void fetch('/v1/ultron/routines/shutdown-mode/run', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ dry_run: false }),
+                }).catch(() => undefined);
+              },
+            },
+            {
               id: 'act-settings',
               group: 'System',
               label: 'Open Settings',
@@ -3730,6 +3778,18 @@ export function UltronPage() {
             },
           ]}
         />
+      )}
+      {showPersonaStudio && (
+        <PersonaStudioModal
+          onClose={() => setShowPersonaStudio(false)}
+          onSaved={() => {
+            setShowPersonaStudio(false);
+            window.dispatchEvent(new Event('ultron:personas-refresh'));
+          }}
+        />
+      )}
+      {showHealthDrawer && (
+        <HealthCenterDrawer onClose={() => setShowHealthDrawer(false)} />
       )}
       <UpdateSheet s={updates} />
       {showNews && <WhatsNew notes={news} onClose={closeNews} />}
