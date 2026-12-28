@@ -117,7 +117,7 @@ def _notion_api_query_database(
 
 
 def _notion_api_get_blocks(token: str, block_id: str) -> List[Dict[str, Any]]:
-    """Fetch child blocks for a page (or block) by ID.
+    """Fetch all child blocks of a page (or block) by ID, page by page.
 
     Parameters
     ----------
@@ -129,16 +129,28 @@ def _notion_api_get_blocks(token: str, block_id: str) -> List[Dict[str, Any]]:
     Returns
     -------
     list[dict]
-        List of block objects from the API ``results`` field.
+        List of block objects from the API ``results`` fields.
     """
-    resp = httpx.get(
-        f"{_NOTION_API_BASE}/blocks/{block_id}/children",
-        headers=_notion_headers(token),
-        params={"page_size": 100},
-        timeout=30.0,
-    )
-    resp.raise_for_status()
-    return resp.json().get("results", [])
+    blocks: List[Dict[str, Any]] = []
+    params: Dict[str, Any] = {"page_size": 100}
+    seen_cursors: set[str] = set()
+    while True:
+        resp = httpx.get(
+            f"{_NOTION_API_BASE}/blocks/{block_id}/children",
+            headers=_notion_headers(token),
+            params=params,
+            timeout=30.0,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        blocks.extend(data.get("results", []))
+        if not data.get("has_more", False):
+            return blocks
+        cursor = data.get("next_cursor")
+        if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
+            raise ValueError("Notion page returned an invalid pagination cursor")
+        seen_cursors.add(cursor)
+        params["start_cursor"] = cursor
 
 
 # ---------------------------------------------------------------------------

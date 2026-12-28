@@ -295,7 +295,7 @@ def _windows_daemon_alive(pid: int) -> bool | None:
 
 
 def _registered_pid_alive(pid: int) -> bool:
-    """Reject reused PIDs without comparing mutable wall-clock times."""
+    """Whether *pid* is still the server that registered, not a reused PID."""
     if not _pid_alive(pid):
         return False
     if sys.platform == "win32":
@@ -304,7 +304,15 @@ def _registered_pid_alive(pid: int) -> bool:
             return win_alive
         return True
     if sys.platform != "linux":
-        return True
+        import psutil
+
+        try:
+            # A process that began after the file was written is not our server:
+            # the system gave its PID to another program. 2 s covers coarse clocks.
+            started = psutil.Process(pid).create_time()
+            return started <= _PID_FILE.stat().st_mtime + 2
+        except (psutil.Error, OSError):
+            return True
     current = _linux_process_identity(pid)
     if current is None:
         # Restricted or unmounted procfs must not orphan a live daemon.

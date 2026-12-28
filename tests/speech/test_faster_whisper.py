@@ -116,7 +116,16 @@ def test_faster_whisper_transcribe_removes_temp_file_on_error():
     assert "decode failed" in (backend.last_error() or "")
 
 
-def test_faster_whisper_falls_back_from_unsupported_float16():
+@pytest.mark.parametrize(
+    ("system", "chip", "expected"),
+    [("win32", "AMD64", "int8"), ("linux", "aarch64", "int8")]
+    + [("darwin", "arm64", "float32")],  # faster than int8 on Apple's chips
+)
+def test_faster_whisper_falls_back_from_unsupported_float16(
+    monkeypatch, system, chip, expected
+):
+    monkeypatch.setattr("ultron.speech.faster_whisper.sys.platform", system)
+    monkeypatch.setattr("ultron.speech.faster_whisper.platform.machine", lambda: chip)
     mock_model = MagicMock()
 
     with (
@@ -138,7 +147,7 @@ def test_faster_whisper_falls_back_from_unsupported_float16():
         )
         assert backend._ensure_model() is mock_model
 
-    mock_whisper.assert_called_once_with("base", device="cpu", compute_type="int8")
+    mock_whisper.assert_called_once_with("base", device="cpu", compute_type=expected)
 
 
 def test_faster_whisper_missing_dependency_hint_uses_desktop_extra():

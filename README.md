@@ -93,7 +93,7 @@ You can use either one alone. If you have both, [link them](#pc-and-phone-togeth
 - **PC care.** System status, app usage, start-up apps, closing apps and clearing temporary files.
 - **Browser, files and clipboard.** It opens web pages, reads them, clicks and types in them, opens your files, and reads your clipboard when you ask.
 - **Telegram.** Send a text or a voice note from anywhere and get a voice reply.
-- **Languages.** English, Hindi and Brazilian Portuguese.
+- **Languages.** English, Hindi and Brazilian Portuguese, and Spanish on the phone.
 - **The looks.** A floating orb on your desktop and a full-screen HUD. Prefer a face? Say *"humanoid mode"*.
 
 <div align="center">
@@ -236,7 +236,7 @@ uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser --g
 cd frontend && npx -y npm@11.19.0 install && cd ..
 ```
 
-Drop `--group desktop-native` if you do not have Rust installed; everything still works, a little slower.
+Drop `--group desktop-native` if you do not have Rust installed. The voice assistant still works, but `ultron memory` (indexing and searching your documents) needs it. On Windows, Rust also needs the MSVC Build Tools.
 
 ## 2. Local LLM (Ollama)
 

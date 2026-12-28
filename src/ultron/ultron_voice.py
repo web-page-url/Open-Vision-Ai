@@ -8,6 +8,7 @@ Tune with ULTRON_VOICE / ULTRON_PITCH / ULTRON_FX (0 = clean, 1 = default, 2 = h
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
 import os
 import re
@@ -62,6 +63,17 @@ def fx(audio: np.ndarray, sr: int, amount: float | None = None) -> np.ndarray:
     return (y / peak * 0.9).astype(np.float32)
 
 
+def trim(audio: np.ndarray, sr: int) -> np.ndarray:
+    """Cut the silence around a sentence down to a breath: Edge adds about a second,
+    which was heard as Ultron being slow, before and between its sentences."""
+    loud = np.flatnonzero(
+        np.abs(audio if audio.ndim == 1 else audio.mean(axis=1)) > 0.01
+    )
+    if not len(loud):
+        return audio
+    return audio[max(0, loud[0] - int(sr * 0.03)) : loud[-1] + int(sr * 0.2)]
+
+
 def warm() -> None:
     """Import the voice libraries in the background so the first reply isn't late.
 
@@ -113,7 +125,60 @@ def synth(
     fx_amount: float | None = None,
     persona_id: str | None = None,
 ) -> tuple[np.ndarray, int]:
-    """Text -> (mono float32 audio with optional persona DSP effect, sample rate)."""
+    """Text -> (mono float32 audio with optional persona DSP effect, sample rate).
+
+    Short lines spoken frequently (<= 60 chars) are cached per persona/voice settings.
+    """
+    from ultron.personas import get_active_persona_id
+
+    eff_persona = persona_id or get_active_persona_id()
+    if len(text) <= 60:
+        return _short(text, voice, pitch, rate, fx_amount, eff_persona)
+    if pitch is None and rate is None and fx_amount is None and persona_id is None:
+        return _synth(text, voice)
+    return _synth(
+        text,
+        voice,
+        pitch=pitch,
+        rate=rate,
+        fx_amount=fx_amount,
+        persona_id=persona_id,
+    )
+
+
+@functools.lru_cache(maxsize=64)
+def _short(
+    text: str,
+    voice: str | None,
+    pitch: str | None = None,
+    rate: str | None = None,
+    fx_amount: float | None = None,
+    persona_id: str | None = None,
+) -> tuple[np.ndarray, int]:
+    if pitch is None and rate is None and fx_amount is None:
+        audio, sr = _synth(text, voice)
+    else:
+        audio, sr = _synth(
+            text,
+            voice,
+            pitch=pitch,
+            rate=rate,
+            fx_amount=fx_amount,
+            persona_id=persona_id,
+        )
+    audio.flags.writeable = False  # shared by every later caller
+    return audio, sr
+
+
+def _synth(
+    text: str,
+    voice: str | None = None,
+    *,
+    pitch: str | None = None,
+    rate: str | None = None,
+    fx_amount: float | None = None,
+    persona_id: str | None = None,
+) -> tuple[np.ndarray, int]:
     import edge_tts
     import soundfile as sf
 
@@ -149,7 +214,7 @@ def synth(
         raw = asyncio.run(grab(fallback_en))
 
     data, sr = sf.read(io.BytesIO(raw), dtype="float32")
-    return fx(data, sr, amount=v_fx), sr
+    return fx(trim(data, sr), sr, amount=v_fx), sr
 
 
 def wav_bytes(

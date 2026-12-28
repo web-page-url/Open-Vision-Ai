@@ -541,3 +541,41 @@ def test_server_rejects_private_custom_host_without_saving_credentials(
     assert response.status_code == 400
     assert "non-public" in response.json()["detail"]
     assert not (tmp_path / "imap.json").exists()
+
+
+@pytest.mark.parametrize("multipart", [False, True])
+@pytest.mark.parametrize(
+    ("charset", "encoding", "text"),
+    [
+        ("iso-8859-1", "iso-8859-1", "Schöne Grüße aus Köln"),
+        ("windows-1251", "windows-1251", "Добрый день"),
+        ("gb2312", "gb2312", "会议改到三点"),
+        ("utf-8", "utf-8", "Déjà vu"),
+        # unknown to Python: read as UTF-8, like a mail that names none
+        ("x-unknown", "utf-8", "Déjà vu"),
+        # known to Python, but not usable for a mail body
+        ("undefined", "utf-8", "Déjà vu"),
+        ("idna", "utf-8", "Déjà vu"),
+    ],
+)
+def test_sync_reads_the_body_in_the_charset_of_the_mail(
+    tmp_path: Path, charset: str, encoding: str, text: str, multipart: bool
+) -> None:
+    part = (
+        f"Content-Type: text/plain; charset={charset}\r\n"
+        "Content-Transfer-Encoding: 8bit\r\n\r\n"
+    ).encode("ascii") + text.encode(encoding)
+    if multipart:
+        part = (
+            b'Content-Type: multipart/alternative; boundary="b"\r\n\r\n--b\r\n'
+            + part
+            + b"\r\n--b--\r\n"
+        )
+    raw_email = b"From: sender@test.com\r\nSubject: Test\r\n" + part
+    conn = IMAPConnector(credentials_path=str(tmp_path / "imap.json"))
+    client = _connect(conn, _sync_client(raw_email))
+
+    with patch.object(conn, "_make_imap_client", return_value=client):
+        docs = list(conn.sync())
+
+    assert [doc.content.strip() for doc in docs] == [text]

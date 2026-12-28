@@ -512,3 +512,45 @@ def test_http_search_does_not_filter_out_databases(respx_mock):
 
     assert "filter" not in json.loads(route.calls[0].request.content)
     assert route.calls[0].request.headers["Notion-Version"] == "2022-06-28"
+
+
+def _text_block(text: str) -> dict:
+    return {"type": "paragraph", "paragraph": {"rich_text": [{"plain_text": text}]}}
+
+
+def test_http_blocks_of_a_long_page_are_paginated(respx_mock):
+    from ultron.connectors.notion import _notion_api_get_blocks
+
+    route = respx_mock.get("https://api.notion.com/v1/blocks/page1/children")
+    route.side_effect = [
+        httpx.Response(
+            200,
+            json={
+                "results": [_text_block("first")],
+                "has_more": True,
+                "next_cursor": "opaque-cursor",
+            },
+        ),
+        httpx.Response(200, json={"results": [_text_block("last")], "has_more": False}),
+    ]
+
+    blocks = _notion_api_get_blocks("ntn_fake", "page1")
+
+    assert blocks == [_text_block("first"), _text_block("last")]
+    assert [dict(c.request.url.params) for c in route.calls] == [
+        {"page_size": "100"},
+        {"page_size": "100", "start_cursor": "opaque-cursor"},
+    ]
+
+
+@pytest.mark.parametrize("cursor", [None, "", "same-cursor"])
+def test_invalid_block_pagination_stops(respx_mock, cursor):
+    from ultron.connectors.notion import _notion_api_get_blocks
+
+    route = respx_mock.get("https://api.notion.com/v1/blocks/page1/children").respond(
+        200, json={"results": [], "has_more": True, "next_cursor": cursor}
+    )
+
+    with pytest.raises(ValueError, match="pagination cursor"):
+        _notion_api_get_blocks("ntn_fake", "page1")
+    assert route.call_count <= 2

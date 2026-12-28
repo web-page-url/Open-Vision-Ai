@@ -38,6 +38,8 @@ def cloud(monkeypatch):
             if request.url.path.endswith("/api/chat"):
                 if isinstance(local, int):
                     return httpx.Response(local)
+                if isinstance(local, httpx.Response):
+                    return local
                 if isinstance(local, Exception):
                     raise local
                 if local is None:
@@ -162,6 +164,38 @@ def test_the_local_model_says_it_was_too_slow(monkeypatch):
         ultron_brain._local([])
     with pytest.raises(ultron_brain._NoBrain, match="took too long"):
         list(ultron_brain._local_stream([]))
+
+
+@pytest.mark.parametrize(
+    ("local", "why"),
+    [
+        (httpx.ReadTimeout("x"), "took too long"),
+        (httpx.ConnectError("x"), "Ollama isn't running"),
+        (500, "Ollama gave error 500"),
+        (
+            httpx.Response(500, json={"error": "model requires more system memory"}),
+            "needs more memory than is free",
+        ),
+    ],
+)
+def test_without_omniroute_the_offline_models_failure_is_told(
+    cloud, monkeypatch, local, why
+):
+    """gemma4 was set up and failed, but only OmniRoute was named (#418)."""
+    monkeypatch.delenv("ULTRON_PROVIDER", raising=False)
+    monkeypatch.setattr(ultron_brain, "_OMNIROUTE_DOWN_UNTIL", 0.0)
+    cloud([httpx.ConnectError("x")], ultron_brain.OMNIROUTE, local=local)
+    said = _ask()
+    assert "OmniRoute" in said and "--setup" in said and why in said
+
+
+def test_the_local_model_says_ollama_is_off(monkeypatch):
+    def off(*a, **kw):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(ultron_brain.httpx, "post", off)
+    with pytest.raises(ultron_brain._NoBrain, match="Ollama isn't running"):
+        ultron_brain._local([])
 
 
 def test_a_local_answer_cut_off_halfway_is_not_started_again(monkeypatch):
@@ -301,8 +335,9 @@ def test_another_local_error_is_not_called_a_missing_model(monkeypatch):
         return httpx.Response(500, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(ultron_brain.httpx, "post", post)
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(ultron_brain._NoBrain, match="error 500") as failed:
         ultron_brain._local([{"role": "user", "content": "hi"}])
+    assert not isinstance(failed.value, ultron_brain._NoLocalModel)
 
 
 def test_shut_down_and_sleep_are_offered_as_different_choices():

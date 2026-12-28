@@ -212,7 +212,7 @@ export function GemmaStep({ link, gemma, onSave, onDone }: { link: PhoneLink; ge
         <>
           <progress max={100} value={s === 'checking' ? 100 : pct} aria-label="Gemma download" />
           <p role="status">
-            {s === 'checking' ? 'Checking the download…' : s === 'waiting' ? `Waiting for Wi‑Fi (${pct}%)` : `${pct}%. You can leave Ultron, it goes on.`}
+            {s === 'checking' ? 'Checking the download…' : s === 'waiting' ? `Waiting for Wi‑Fi (${pct}%). Already on Wi‑Fi? Your phone may count it as metered, like a hotspot. Set it to “Unmetered” in the phone’s Wi‑Fi settings.` : `${pct}%. You can leave Ultron, it goes on.`}
           </p>
         </>
       )}

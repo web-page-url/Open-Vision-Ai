@@ -385,21 +385,11 @@ export interface SpeechHealth {
   reason?: string;
 }
 
-export async function transcribeAudio(audioBlob: Blob, filename = 'recording.webm'): Promise<TranscriptionResult> {
-  if (isTauri()) {
-    try {
-      const buffer = await audioBlob.arrayBuffer();
-      return await tauriInvoke<TranscriptionResult>('transcribe_audio', {
-        audioData: Array.from(new Uint8Array(buffer)),
-        filename,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(msg || 'Transcription failed');
-    }
-  }
+/** language: what to expect ('en'); left out, Whisper works it out, which takes longer. */
+export async function transcribeAudio(audioBlob: Blob, filename = 'recording.webm', language = ''): Promise<TranscriptionResult> {
   const formData = new FormData();
   formData.append('file', audioBlob, filename);
+  if (language) formData.append('language', language);
   const res = await apiFetch(`/v1/speech/transcribe`, {
     method: 'POST',
     body: formData,

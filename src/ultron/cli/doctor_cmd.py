@@ -442,11 +442,11 @@ def _keys_env() -> Dict[str, str]:
 
 def _check_provider_keys() -> CheckResult:
     """Is the configured cloud provider usable (provider known, key present)?"""
+    from ultron.first_run import SETUP_HINT
     from ultron.server.ultron_brain import PROVIDERS
 
     keys = _keys_env()
     provider = keys.get("ULTRON_PROVIDER", "").strip().lower()
-    setup = "Start Ultron.cmd --setup"
     if not provider:
         return CheckResult(
             "Cloud provider",
@@ -461,7 +461,7 @@ def _check_provider_keys() -> CheckResult:
             "fail",
             f"Unknown ULTRON_PROVIDER '{provider}'",
             details=f"Known providers: {known}",
-            fix=f"{setup} (choose a provider), or set ULTRON_PROVIDER= in "
+            fix=f"{SETUP_HINT} (choose a provider), or set ULTRON_PROVIDER= in "
             "~/.openjarvis/cloud-keys.env for local-only",
         )
     _, key_name, default_model = PROVIDERS[provider]
@@ -479,7 +479,7 @@ def _check_provider_keys() -> CheckResult:
             "Cloud provider",
             "fail",
             "custom provider selected but ULTRON_API_BASE is empty",
-            fix=f"{setup} (enter the service URL ending in /v1), or clear "
+            fix=f"{SETUP_HINT} (enter the service URL ending in /v1), or clear "
             "ULTRON_PROVIDER for local-only",
         )
     model = os.environ.get("ULTRON_BRAIN_MODEL", "").strip() or default_model

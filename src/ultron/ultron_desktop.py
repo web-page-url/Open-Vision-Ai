@@ -305,9 +305,9 @@ def ensure_services() -> list[str]:
         if omni is None:
             log.warning(
                 "OmniRoute isn't installed and no ULTRON_PROVIDER is set, so Ultron "
-                "answers from the local model only. Run 'Start Ultron.cmd --setup' "
-                "to pick a cloud provider, or install OmniRoute "
-                "(npm install -g omniroute)."
+                "answers from the local model only. Run '%s' to pick a cloud "
+                "provider, or install OmniRoute (npm install -g omniroute).",
+                first_run.SETUP_HINT,
             )
             problems.append("No cloud brain set up: answering from the local model")
             want_omni = False

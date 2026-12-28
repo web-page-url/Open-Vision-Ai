@@ -132,8 +132,10 @@ TOOLS = [
     ),
     _fn(
         "read_screen",
-        "Look at the user's screen (local vision model, private) and answer a question about it.",
-        {"question": _S},
+        "Look at the user's screen (local vision model, private) and answer a question about it. "
+        "Set monitor only when the user names one: 1 = main screen, then 2, 3 for the "
+        "others from left to right.",
+        {"question": _S, "monitor": _I},
     ),
     _fn(
         "media_control",
@@ -441,10 +443,47 @@ def calendar_events(day: str | None = "today", days: int = 1) -> list[dict[str, 
 # -- screen ------------------------------------------------------------------------
 
 
-def read_screen(question: str) -> str:
+def _monitors() -> list[tuple[int, int, int, int]]:
+    """Each monitor's box on the desktop: the main one first, then left to right."""
+    from ctypes import wintypes
+
+    boxes: list[tuple[int, int, int, int]] = []
+
+    @ctypes.WINFUNCTYPE(
+        wintypes.BOOL,
+        wintypes.HMONITOR,
+        wintypes.HDC,
+        ctypes.POINTER(wintypes.RECT),
+        wintypes.LPARAM,
+    )
+    def add(_monitor, _dc, rect, _data):
+        r = rect.contents
+        boxes.append((r.left, r.top, r.right, r.bottom))
+        return True
+
+    user32 = ctypes.windll.user32
+    aware = user32.SetThreadDpiAwarenessContext
+    aware.argtypes, aware.restype = [ctypes.c_void_p], ctypes.c_void_p
+    # real pixels, as ImageGrab uses; a scaled screen would give a wrong box otherwise
+    before = aware(ctypes.c_void_p(-4))
+    try:
+        user32.EnumDisplayMonitors(None, None, add, 0)
+    finally:
+        aware(before)
+    # Windows puts the main monitor's corner at 0, 0
+    return sorted(boxes, key=lambda b: (b[:2] != (0, 0), b))
+
+
+def read_screen(question: str, monitor: int = 0) -> str:
     from PIL import ImageGrab
 
-    img = ImageGrab.grab()
+    if monitor:
+        boxes = _monitors()
+        if not 1 <= monitor <= len(boxes):
+            return f"There is no monitor {monitor}; {len(boxes)} connected."
+        img = ImageGrab.grab(bbox=boxes[monitor - 1], all_screens=True)
+    else:
+        img = ImageGrab.grab()
     # ponytail: 896 px reads ~5 s warm on a GTX 1650 (1280 px: ~9 s); first use adds model load time.
     img.thumbnail((896, 896))
     buf = io.BytesIO()
@@ -760,7 +799,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             return "Only look at the screen when the user asks about their screen."
         # The local model's answer goes straight to the user; the cloud model never sees it.
         return {
-            "final": read_screen(str(args.get("question", "")))
+            "final": read_screen(
+                str(args.get("question", "")), int(args.get("monitor") or 0)
+            )
             or "I couldn't make out the screen."
         }
 

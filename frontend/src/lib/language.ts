@@ -9,9 +9,22 @@ export function isHindi(text: string): boolean {
   return deva > 0 && deva >= words.length / 3;
 }
 
+/** The rule for which language to answer in. brief: for Gemma on the phone, which reads its rules slowly. */
+export function replyLanguage(lang: string, brief = false): string {
+  if (lang === 'pt-BR') return 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".';
+  if (lang === 'es-ES') return 'Always reply in Spanish, whatever language the request is in. Say titles like "sir" in Spanish too.';
+  if (lang === 'hi-IN') return 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).';
+  if (brief) return 'Reply in English, or in Devanagari if the user speaks Hindi.';
+  // Hindi in Latin letters ("haan sir") goes to the English voice and comes out mangled.
+  return (
+    'Reply in English. If the user speaks Hindi or Hinglish, reply in simple Hindi written in Devanagari script ' +
+    '(keep English tech words in Latin letters). Never write Hindi words in Latin letters: the voice cannot say them.'
+  );
+}
+
 /** Added to the rules for one answer: the language of what was just said, so earlier talk in another one doesn't decide. */
 export function replyIn(said: string, lang: string): string {
-  if (!/^en/.test(lang)) return ''; // Hindi and Portuguese are chosen in Settings
+  if (!/^en/.test(lang)) return ''; // the others are chosen in Settings
   const words = said.match(/[\p{L}\p{M}]+/gu) ?? [];
   if (!words.length) return '';
   const hinglish = said.match(HINGLISH)?.length ?? 0;

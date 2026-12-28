@@ -5,11 +5,12 @@ import { CalendarCheck2, Check, ChevronDown, Command, Copy, Crosshair, Download,
 import { authHeaders, fetchUltronDiagnostics, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { cameraCommand, checkLink, fetchHistory, hub, isSynced, listenOnce, loadLink, logTurn, LOOK_SAID, askedLook, lookCommand, onPhone, saveLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
-import { isHindi, replyIn } from '../lib/language';
+import { isHindi, replyIn, replyLanguage } from '../lib/language';
 import { isBargeIn, isPastEcho, shouldBargeIn, STOP_WORDS } from '../lib/echo';
 import { afterReply, backoff, BANNER, isDown, type Refusal } from '../lib/refusal';
-import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
+import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, type Verdict } from '../lib/voiceCheck';
 import { monthStats } from '../lib/supportStats';
+import { finishedPauseMs, firstClause, oneAtATime, onlyEnglish, ringSlice, soundsFinished, sttLanguage, toWav16k, type Ring } from '../lib/utterance';
 import { shouldAutoStartMic, transcriptStandbyHint } from '../lib/handsFree';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
@@ -28,11 +29,11 @@ import { UpdateSheet, useUpdate } from '../components/PhoneUpdate';
 import { LinkQr, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { Tip } from '../components/Tip';
-import { answer, cloudNames, errorText, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, saveQr, warmGemma, why } from '../lib/brain';
+import { answer, cloudNames, errorText, forgetPcKeys, gemmaState, openKeyPage, pcKeys, routes as phoneRoutes, saveQr, warmGemma, why } from '../lib/brain';
 import { hydrateVault } from '../lib/vault';
 import { parseCommand, runCommand } from '../lib/commands';
 import { routineCommand } from '../lib/routines';
-import { fly, pilotState } from '../lib/pilot';
+import { fly, pilotState, whenPilotReady } from '../lib/pilot';
 import { lessons, parseTask, runTask } from '../lib/teach';
 import { facts, HANDS_NOTE, HANDS_SAID, memoryCommand, memoryNote, recitesHands } from '../lib/skills';
 import { PhoneVision } from '../components/PhoneVision';
@@ -51,6 +52,7 @@ import type { ErrorReportInput } from '../lib/errorReport';
  */
 
 const REPO = 'github.com/codeWithNitish01/OpenUltron';
+const INSTAGRAM = 'mrashwathama';
 // Tips: UPI in India, USDT (ERC-20) everywhere else. No link that opens a UPI app: PhonePe declines payments to a person that start from one.
 const UPI = 'openultron@ybl';
 const USDT = '0x0FCC9898c5b9a3AC2961a05bAcd983405F3Bc584';
@@ -185,7 +187,7 @@ const isMaleVoice = (id: string) => id[1] === 'm';
 export type Settings = {
   accent: string;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR';
+  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR' | 'es-ES';
   engine: 'ultron' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
@@ -227,7 +229,9 @@ const DEFAULTS: Settings = {
 const LOCAL_MODEL = 'qwen3.5:2b';
 const ONSET_MS = 120;
 const MAX_UTTERANCE_MS = 20000;
-const IDLE_RECORDER_RESET_MS = 12000;
+const DRAFT_MS = 300; // this quiet: start writing the sentence down
+const PRE_ROLL_S = 0.5; // audio kept from before the voice was noticed
+const RING_S = MAX_UTTERANCE_MS / 1000 + 2;
 const HISTORY_LIMIT = 12;
 const FRESH_KEY = 'ultron.freshFrom'; // history before this (unix s) isn't sent to the model
 const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new|fresh) (conversation|chat)\W*$|^\W*(ultron\W+)?forget (this|our) (conversation|chat)\W*$/i;
@@ -236,7 +240,8 @@ const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
 const LEARN_VOICE = /\b(learn|train on|record|set up|remember) my voice\b/i;
 const THRESHOLDS = [0.035, 0.026, 0.018, 0.012, 0.008];
 
-type Ring = { buf: Float32Array; pos: number; rate: number; stop: () => void };
+/** A sentence being written down; `finished` once it reads like a whole one. */
+type Draft = { finished: boolean; heard: Promise<{ said: string; owner: Verdict }> };
 
 /** Ask the server whether samples [from, to) of the ring are the owner talking.
  * Raw 16-bit PCM, no encoding: the check takes ~0.3 s. Fails open. Short clips go
@@ -274,20 +279,13 @@ function systemPrompt(s: Settings, pOrBrief: PersonaMeta | boolean = DEFAULT_PER
     s.replyStyle === 'short'
       ? 'Reply in one to three short spoken sentences.'
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
-  const language =
-    s.lang === 'pt-BR'
-      ? 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".'
-      : s.lang === 'hi-IN'
-      ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
-      : // Hindi in Latin letters ("haan sir") goes to the English voice and comes out mangled.
-        'Reply in English. If the user speaks Hindi or Hinglish, reply in simple Hindi written in Devanagari script ' +
-        '(keep English tech words in Latin letters). Never write Hindi words in Latin letters: the voice cannot say them.';
+  const language = replyLanguage(s.lang, brief);
   const callMe = s.callMe || p.call_me_default;
   if (brief)
     return (
       `You are ${p.name}, a calm, precise personal AI assistant speaking out loud. ` +
       `Asked who you are or who made you, say exactly: I am ${p.name}, an Artificial Intelligence created by your creator. Never call yourself Gemma. ` +
-      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} No markdown, lists or emoji. ` +
+      `${language} ${length} No markdown, lists or emoji. ` +
       (callMe ? `Call the user "${callMe}" sometimes. ` : '') +
       `It is ${new Date().toLocaleString()}.`
     );
@@ -475,6 +473,7 @@ export function UltronPage() {
   const flyingRef = useRef(flying);
   flyingRef.current = flying;
   const [pilotCard, setPilotCard] = useState<'old' | 'off' | 'ready' | null>(null);
+  useEffect(() => (pilotCard === 'off' ? whenPilotReady(() => setPilotCard('ready')) : undefined), [pilotCard]);
   const tapPilot = () => (flyingRef.current ? setFlying(false) : void pilotState().then(setPilotCard));
   const togglePilot = () =>
     fetch(`${hub()}/v1/ultron/pilot?on=${!pilot}`, { method: 'POST', headers: authHeaders() })
@@ -764,11 +763,12 @@ export function UltronPage() {
   const phoneEarsRef = useRef(false); // Android: mic on (the phone's own recognizer)
   const resumeRef = useRef<() => void>(() => {});
   const micAnalyserRef = useRef<AnalyserNode | null>(null);
-  const pcmRef = useRef<Ring | null>(null); // the last 20 s of mic audio, for the voice check
+  const pcmRef = useRef<Ring | null>(null); // the last seconds of mic audio
   const outAnalyserRef = useRef<AnalyserNode | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const vadRef = useRef({ floor: 0.01, aboveSince: 0, belowSince: 0, speech: false, speechStart: 0, recStart: 0 });
+  const earsOnRef = useRef(false); // the local ears are waiting for a sentence
+  const draftRef = useRef<Draft | null>(null); // the sentence so far, written down during the pause
+  const draftsRef = useRef(oneAtATime()); // a dropped draft still runs to its end on the server
+  const vadRef = useRef({ floor: 0.01, aboveSince: 0, belowSince: 0, speech: false, speechStart: 0, speechFrom: 0 });
 
   const abortRef = useRef<AbortController | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -1024,31 +1024,43 @@ export function UltronPage() {
   const say = useCallback((line: Line) => setLog((l) => [...l.slice(-60), line]), []);
 
   // ---------------------------------------------------------------- recording
-  const startRecorder = useCallback(() => {
-    const stream = streamRef.current;
-    if (!stream) return;
-    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
-    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-    chunksRef.current = [];
-    rec.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
-    rec.start();
-    recorderRef.current = rec;
-    Object.assign(vadRef.current, { speech: false, aboveSince: 0, belowSince: 0, recStart: performance.now() });
+  /** The local ears (Whisper): the loop below watches the mic level for a sentence. */
+  const startEars = useCallback(() => {
+    if (!streamRef.current) return;
+    earsOnRef.current = true;
+    draftRef.current = null;
+    Object.assign(vadRef.current, { speech: false, aboveSince: 0, belowSince: 0 });
   }, []);
 
-  const stopRecorder = useCallback(
-    () =>
-      new Promise<Blob | null>((resolve) => {
-        recogRef.current?.abort();
-        recogRef.current = null;
-        const rec = recorderRef.current;
-        recorderRef.current = null;
-        if (!rec || rec.state === 'inactive') return resolve(null);
-        rec.onstop = () => resolve(new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' }));
-        rec.stop();
+  /** Both kinds of ears off. */
+  const stopEars = useCallback(() => {
+    recogRef.current?.abort();
+    recogRef.current = null;
+    earsOnRef.current = false;
+    draftRef.current = null;
+  }, []);
+
+  /** Write down what was said since the sentence began, and check whose voice it is. */
+  const transcribe = useCallback((): Draft | null => {
+    const ring = pcmRef.current;
+    if (!ring) return null;
+    const { speechFrom } = vadRef.current;
+    const clip = ringSlice(ring, speechFrom);
+    const lang = sttLanguage(settingsRef.current.lang, onlyEnglish());
+    const draft: Draft = {
+      finished: false,
+      // Only the owner's voice gets answered here too (a no-op until a voice is learned).
+      heard: Promise.all([
+        draftsRef.current.run(() => transcribeAudio(toWav16k(clip, ring.rate), 'utterance.wav', lang)),
+        isOwnerVoice(ring, speechFrom, ring.pos),
+      ]).then(([{ text }, owner]) => {
+        draft.finished = soundsFinished(text || '');
+        return { said: (text || '').trim(), owner };
       }),
-    [],
-  );
+    };
+    draft.heard.catch(() => undefined); // reported by finishUtterance, if it is used at all
+    return draft;
+  }, []);
 
   /**
    * True when *heard* is most likely Ultron's own voice coming back through
@@ -1200,7 +1212,7 @@ export function UltronPage() {
         return;
       }
       if (failed) {
-        if (phaseRef.current === 'listening') startRecorder();
+        if (phaseRef.current === 'listening') startEars();
         return;
       }
       // Browsers end even "continuous" sessions now and then: restart right
@@ -1217,7 +1229,7 @@ export function UltronPage() {
     }
     recogRef.current = r;
     return true;
-  }, [isEcho, stripEcho, startRecorder]);
+  }, [isEcho, stripEcho, startEars]);
   const startRecognitionRef = useRef(startRecognition);
   startRecognitionRef.current = startRecognition;
 
@@ -1248,8 +1260,8 @@ export function UltronPage() {
     }
     if (!streamRef.current) return go('idle');
     go('listening');
-    if (settingsRef.current.ears === 'whisper' || !startRecognition()) startRecorder();
-  }, [go, startRecognition, startRecorder]);
+    if (settingsRef.current.ears === 'whisper' || !startRecognition()) startEars();
+  }, [go, startRecognition, startEars]);
   resumeRef.current = resume;
 
   // ----------------------------------------------------------------- speaking
@@ -1556,6 +1568,11 @@ export function UltronPage() {
         while ((m = pending.match(/^([\s\S]*?[.!?…।])(\s+)/))) {
           speak(m[1], activeSpeaker, isCouncilTurn);
           pending = pending.slice(m[0].length);
+        }
+        const clause = pending.length === full.length ? firstClause(pending) : ''; // nothing said yet
+        if (clause) {
+          speak(clause);
+          pending = pending.slice(clause.length);
         }
       };
       // Route through /v1/ultron/reply/stream when linked to the PC (even in local-only mode)
@@ -1873,24 +1890,24 @@ export function UltronPage() {
 
   const finishUtterance = useCallback(async () => {
     go('thinking');
-    const blob = await stopRecorder();
-    console.info('[ultron] utterance recorded:', blob?.size ?? 0, 'bytes');
-    if (!blob || blob.size < 2000) return resume();
+    const draft = draftRef.current ?? transcribe();
+    stopEars();
+    if (!draft) return resume();
     try {
-      // Only the owner's voice gets answered here too (a no-op until a voice is learned).
-      const [{ text }, owner] = await Promise.all([transcribeAudio(blob, 'utterance.webm'), isOwnerBlob(blob)]);
-      const said = (text || '').trim();
+      const { said, owner } = await draft.heard;
+      if (phaseRef.current !== 'thinking') return; // stopped meanwhile
       if (said && !owner.owner && !STOP_WORDS.test(said)) {
         say({ role: 'system', text: ignoredNote(said, owner) });
         return resume();
       }
-      await handleHeard(text || '');
+      go('listening'); // nothing to interrupt: this is the question itself
+      await handleHeard(said);
     } catch (e) {
       orbBeat('errorAt');
       say({ role: 'system', text: `Didn't catch that: ${(e as Error).message}` });
       resume();
     }
-  }, [go, handleHeard, orbBeat, resume, say, stopRecorder]);
+  }, [go, handleHeard, orbBeat, resume, say, stopEars, transcribe]);
 
   // ---------------------------------------------------------------- session
   const startMic = useCallback(async () => {
@@ -1905,14 +1922,14 @@ export function UltronPage() {
       mic.fftSize = 1024;
       const src = ctx.createMediaStreamSource(stream);
       src.connect(mic);
-      // Keep the last 20 s of raw mic audio, so the voice check gets exactly the
-      // sentence the browser ears heard. ponytail: ScriptProcessor is deprecated but
+      // Keep the last seconds of raw mic audio: the local ears cut the sentence out of
+      // it, and the voice check gets exactly what the browser ears heard. ponytail: ScriptProcessor is deprecated but
       // needs no extra worklet file; AudioWorklet if browsers ever drop it.
       const tap = ctx.createScriptProcessor(4096, 1, 1);
       const mute = ctx.createGain();
       mute.gain.value = 0;
       const ring: Ring = {
-        buf: new Float32Array(ctx.sampleRate * 20),
+        buf: new Float32Array(ctx.sampleRate * RING_S),
         pos: 0,
         rate: ctx.sampleRate,
         stop: () => (src.disconnect(), tap.disconnect()),
@@ -1941,14 +1958,14 @@ export function UltronPage() {
   }, [orbBeat, resume, say]);
 
   const stopMic = useCallback(() => {
-    void stopRecorder();
+    stopEars();
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     pcmRef.current?.stop();
     pcmRef.current = null;
     micAnalyserRef.current = null;
     if (phaseRef.current === 'listening') go('idle');
-  }, [go, stopRecorder]);
+  }, [go, stopEars]);
 
   const shutdown = useCallback(() => {
     interrupt();
@@ -1975,7 +1992,7 @@ export function UltronPage() {
 
   const ask = (t: string) => {
     interrupt();
-    void stopRecorder();
+    stopEars();
     void respond(t);
   };
   const sendTyped = (e: React.FormEvent) => {
@@ -2060,10 +2077,10 @@ export function UltronPage() {
         names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]}, ${names[1]} and ${names[2]}`;
       const topic = preset.topic || 'DayPilot Sunday Weekly Review';
       interrupt();
-      void stopRecorder();
+      stopEars();
       void respond(`Debate ${joined} on ${topic}`);
     }
-  }, [routeLocation.state, personas, navigate, interrupt, stopRecorder, respond]);
+  }, [routeLocation.state, personas, navigate, interrupt, stopEars, respond]);
   // The setup's sentences start with "Ultron": don't answer them.
   useEffect(() => {
     if (tour !== null) {
@@ -2162,25 +2179,32 @@ export function UltronPage() {
       const p = phaseRef.current;
       const micLevel = rms(micAnalyserRef.current);
 
-      if (p === 'listening' && recorderRef.current) {
+      if (p === 'listening' && earsOnRef.current) {
         const v = vadRef.current;
         const thr = Math.max(THRESHOLDS[settingsRef.current.sensitivity - 1] ?? 0.018, v.floor * 3);
         if (!v.speech) v.floor = v.floor * 0.98 + Math.min(micLevel, 0.05) * 0.02;
         if (micLevel > thr) {
           v.belowSince = 0;
+          draftRef.current = null; // still talking: that wasn't the end
           if (!v.aboveSince) v.aboveSince = t;
           if (!v.speech && t - v.aboveSince > ONSET_MS) {
+            const ring = pcmRef.current;
             v.speech = true;
             v.speechStart = t;
+            v.speechFrom = ring ? Math.max(0, ring.pos - ring.rate * PRE_ROLL_S) : 0;
           }
         } else {
           v.aboveSince = 0;
           if (!v.belowSince) v.belowSince = t;
         }
-        if (v.speech && ((v.belowSince && t - v.belowSince > settingsRef.current.pauseMs) || t - v.speechStart > MAX_UTTERANCE_MS)) {
-          void finishUtterance();
-        } else if (!v.speech && t - v.recStart > IDLE_RECORDER_RESET_MS) {
-          void stopRecorder().then(() => phaseRef.current === 'listening' && startRecorder());
+        if (v.speech) {
+          // Write it down during the pause, not after it. A sentence that reads as
+          // finished is answered right then; "remind me to..." gets the full pause.
+          const { pauseMs } = settingsRef.current;
+          const quiet = v.belowSince ? t - v.belowSince : 0;
+          if (quiet > DRAFT_MS && !draftRef.current && !draftsRef.current.busy()) draftRef.current = transcribe();
+          const done = quiet > (draftRef.current?.finished ? finishedPauseMs(pauseMs) : pauseMs);
+          if (done || t - v.speechStart > MAX_UTTERANCE_MS) void finishUtterance();
         }
       }
 
@@ -2232,7 +2256,10 @@ export function UltronPage() {
         cancelAnimationFrame(raf);
         return setOrbRun((n) => n + 1);
       }
-      if (coveredRef.current || (onPhone() && t - lastT < 30)) return; // phones: 30 frames a second is plenty
+      // 30 frames a second is plenty on a phone, behind another window, and while thinking:
+      // a local model answers on the same graphics chip.
+      const calm = onPhone() || p === 'thinking' || !document.hasFocus();
+      if (coveredRef.current || (calm && t - lastT < 30)) return;
       const dpr = Math.min(window.devicePixelRatio || 1, onPhone() ? 1.6 : 2);
       const size = canvas.clientWidth;
       if (canvas.width !== Math.round(size * dpr)) {
@@ -2302,7 +2329,7 @@ export function UltronPage() {
       cancelAnimationFrame(raf);
       orb?.dispose();
     };
-  }, [applyPersonaLocally, finishUtterance, orbBeat, startRecorder, stopRecorder, settings.orb, orbRun]);
+  }, [applyPersonaLocally, finishUtterance, orbBeat, stopEars, transcribe, settings.orb, orbRun]);
 
   const copyExchange = useCallback(() => {
     const lines = log
@@ -3079,7 +3106,7 @@ export function UltronPage() {
                 setShowCouncilSetup(false);
                 setCouncilTopicDraft('');
                 interrupt();
-                void stopRecorder();
+                stopEars();
                 void respond(`Debate ${joined} on ${topic}`);
               }}
             >
@@ -3593,6 +3620,18 @@ export function UltronPage() {
                 </>
               )}
             </fieldset>
+            <fieldset>
+              <legend>Credits</legend>
+              <p className="jv-hint">
+                Made by Nitish: <Instagram />
+              </p>
+              <p className="jv-hint">
+                Built on OpenJarvis and other open projects:{' '}
+                <a href={`https://${REPO}#credits-openjarvis`} target="_blank" rel="noopener noreferrer">
+                  see them all
+                </a>
+              </p>
+            </fieldset>
             <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(0))}>
               Replay the setup tour
             </button>
@@ -3819,6 +3858,23 @@ export function UltronPage() {
   );
 }
 
+/** The maker's Instagram. On the phone Android opens it: in the Instagram app, or else the browser. */
+const Instagram = ({ className }: { className?: string }) => (
+  <a
+    className={className}
+    href={`https://www.instagram.com/${INSTAGRAM}`}
+    target="_blank"
+    rel="noopener noreferrer"
+    onClick={(e) => {
+      if (!onPhone()) return;
+      e.preventDefault();
+      void openKeyPage('instagram').catch(() => undefined);
+    }}
+  >
+    @{INSTAGRAM} on Instagram
+  </a>
+);
+
 /** A labelled glowing bar; `spark` draws a history line in it, `mini` is the folded chip. */
 /** What the brain is, said the way the user configured it: a model name when the PC
  * answers, the provider when the cloud does, and nothing at all when neither does. */
@@ -3932,8 +3988,8 @@ const CSS = `
 @keyframes jv-rise{to{opacity:1;transform:none}}
 .jv-support .jv-punch{margin:6px 0 2px;font:600 19px/1.4 "Segoe UI",system-ui,sans-serif;letter-spacing:.01em;text-transform:none;color:var(--text)}
 .jv-cuppa{display:inline-block;min-width:3.4em;color:color-mix(in srgb,var(--acc) 55%,#fff);animation:jv-rise .3s forwards;opacity:0;transform:translateY(6px)}
-.jv-support-foot a{color:color-mix(in srgb,var(--acc) 55%,#fff)}.jv-later{background:none;border:none;color:var(--muted);text-decoration:underline dotted;cursor:pointer;font:inherit}
-.jv-support-cards .jv-reset{height:auto;padding:8px 16px;white-space:nowrap;text-decoration:none;font-size:13px;margin-top:auto}
+.jv-support-foot a,.jv-hint a{color:color-mix(in srgb,var(--acc) 55%,#fff)}.jv-later{background:none;border:none;color:var(--muted);text-decoration:underline dotted;cursor:pointer;font:inherit}
+.jv-support-cards .jv-reset+.jv-reset{margin-top:0}.jv-support-cards .jv-reset{height:auto;padding:8px 16px;white-space:nowrap;text-decoration:none;font-size:13px;margin-top:auto}
 .jv-pair code{user-select:all;word-break:break-all;color:var(--acc)}
 .jv-splash{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg);pointer-events:none;animation:jv-splash 2.6s ease forwards}
 .jv-splash .jv-brand{font-size:34px}

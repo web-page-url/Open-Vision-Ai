@@ -269,7 +269,8 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
                         "checking"
                     }
                     DownloadManager.STATUS_FAILED -> "failed"
-                    DownloadManager.STATUS_PAUSED -> "waiting"
+                    // Pending too: on Wi-Fi that counts as metered, Android waits without a word (#388).
+                    DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED -> "waiting"
                     else -> "loading"
                 }
             }
@@ -451,6 +452,7 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
             "releases" to "https://github.com/codeWithNitish01/OpenUltron/releases",
             "privacy" to "https://github.com/codeWithNitish01/OpenUltron#privacy",
             "credits" to "https://github.com/codeWithNitish01/OpenUltron/blob/main/android/CREDITS.md",
+            "instagram" to "https://www.instagram.com/mrashwathama",
         )
         // Gemma 4 E2B (Apache 2.0), text and pictures, pinned to one published version.
         const val MODEL_URL = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm"

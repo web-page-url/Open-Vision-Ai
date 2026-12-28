@@ -282,7 +282,7 @@ export async function warmGemma(link: PhoneLink): Promise<void> {
 }
 export const gemmaGet = (): Promise<void> => invoke('plugin:ultronbrain|gemmaget');
 export const gemmaDelete = (): Promise<void> => invoke('plugin:ultronbrain|gemmadelete');
-export const openKeyPage = (page: Provider | 'star' | 'problem' | 'releases' | 'privacy' | 'credits'): Promise<void> => invoke('plugin:ultronbrain|open', { page });
+export const openKeyPage = (page: Provider | 'star' | 'problem' | 'releases' | 'privacy' | 'credits' | 'instagram'): Promise<void> => invoke('plugin:ultronbrain|open', { page });
 /** The UPI QR code, into the phone's gallery. */
 export async function saveQr(): Promise<void> {
   const bytes = new Uint8Array(await (await fetch('/support/upi.png')).arrayBuffer());

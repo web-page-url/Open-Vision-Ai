@@ -115,7 +115,7 @@ If it's on now, go straight to part 3. If Android says "Restricted setting", or 
 
 **Part 3: start it**
 
-1. Go back to Ultron, tap the crosshair and then **Start Pilot**.
+1. Go back to Ultron and tap **Start Pilot**. If you don't see it, tap the crosshair first.
 2. Say "Open Clock and set an alarm for 7."
 
 ### Settings for your phone brand
@@ -220,7 +220,7 @@ Ultron never learns passwords, codes or card numbers.
 
 ## Change the voice and look
 
-- **Voice, speed and language:** Settings > Voice and language. You can speak English, Hindi or Brazilian Portuguese.
+- **Voice, speed and language:** Settings > Voice and language. You can speak English, Hindi, Brazilian Portuguese or Spanish. In Spanish, "yes", "no", "remember", "forget" and "remind me" still have to be in English. Linked to your PC? Set the voice engine to **Phone voice**, because the PC's voices read Spanish with an English accent.
 - **Short or detailed answers, and what Ultron calls you:** Settings > Conversation.
 - **Orb or humanoid, and the colour:** Settings > Look and theme. You can also say "Humanoid mode" or "Orb mode".
 
@@ -248,8 +248,10 @@ Ultron never learns passwords, codes or card numbers.
 | Ultron doesn't hear you | Phone Settings > Apps > Ultron > Permissions: allow the microphone. |
 | Your key isn't accepted | Create a new key and copy all of it. |
 | The AI is busy, or you reached its limit | Wait a moment, or add a second free key. |
+| Gemma's download stays at 0% | It needs Wi‑Fi that your phone counts as unmetered. In the phone's Wi‑Fi settings, tap your network and set it to **Unmetered** (also called "Not metered"). A hotspot from another phone usually counts as metered. |
 | Gemma is slow or closes | Your phone may have too little memory. Use a free AI key instead. |
 | Pilot's switch is grey, or "Restricted setting" | Do part 2 of [step 4](#4-switch-on-pilot). |
+| Pilot is on, but Android says it's malfunctioning, or Ultron still asks you to allow it | Switch **Ultron Pilot** off and on again in the Accessibility settings. |
 | You can't find Ultron Pilot in the settings | See [your phone brand](#settings-for-your-phone-brand). |
 | Pilot switched itself off | It does that after 5 quiet minutes and when the phone locks. Tap the crosshair again. If the Android switch is off too, see the battery settings for [your phone brand](#settings-for-your-phone-brand). |
 | "Your PC isn't answering" | Check that the PC is on, Ultron is running, and Tailscale is connected on both. Then update Ultron on the PC and press **Pair my phone** again. |

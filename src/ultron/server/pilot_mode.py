@@ -342,7 +342,7 @@ def _stream(messages: list[dict[str, Any]]):  # -> Iterator[str]
                 logger.warning(
                     "Pilot local %s failed too (%s)", b.LOCAL_MODEL, local_exc
                 )
-                raise b._NoBrain(b._why_no_brain(exc, headers)) from exc
+                raise b._NoBrain(b._why_no_brain(exc, headers, local_exc)) from exc
 
 
 def _post(  # noqa: ANN001

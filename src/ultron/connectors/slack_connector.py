@@ -109,6 +109,42 @@ def _slack_api_conversations_history(
     return _slack_api_with_retry("conversations.history", token, params)
 
 
+def _slack_api_conversations_replies(
+    token: str,
+    channel_id: str,
+    thread_ts: str,
+    *,
+    cursor: str = "",
+) -> Dict[str, Any]:
+    """Call the Slack ``conversations.replies`` endpoint.
+
+    ``conversations.history`` only returns the first message of a thread, so
+    the replies have to be fetched thread by thread.
+
+    Parameters
+    ----------
+    token:
+        OAuth access token.
+    channel_id:
+        The Slack channel ID the thread is in.
+    thread_ts:
+        Timestamp of the thread's first message.
+    cursor:
+        Pagination cursor from a previous response's ``next_cursor``.
+
+    Returns
+    -------
+    dict
+        Raw API response containing ``messages`` (the first message of the
+        thread, then its replies) and ``has_more`` flag.
+    """
+    params: Dict[str, str] = {"channel": channel_id, "ts": thread_ts}
+    if cursor:
+        params["cursor"] = cursor
+
+    return _slack_api_with_retry("conversations.replies", token, params)
+
+
 def _slack_api_users_list(token: str) -> Dict[str, Any]:
     """Call the Slack ``users.list`` endpoint.
 
@@ -227,6 +263,60 @@ def _build_user_map(members: List[Dict[str, Any]]) -> Dict[str, Dict[str, str]]:
             "email": profile.get("email", ""),
         }
     return user_map
+
+
+def _iter_thread_replies(
+    token: str, channel_id: str, thread_ts: str
+) -> Iterator[Dict[str, Any]]:
+    """Yield the replies of one thread, without the message that started it.
+
+    A thread that can't be read is logged and skipped, like a channel is.
+    """
+    cursor = ""
+    while True:
+        try:
+            resp = _slack_api_conversations_replies(
+                token, channel_id, thread_ts, cursor=cursor
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(
+                "Slack replies fetch failed for %s in %s: %s",
+                thread_ts,
+                channel_id,
+                exc,
+            )
+            return
+        if not resp.get("ok", True):
+            logger.debug(
+                "Slack replies not-ok for %s in %s: %s",
+                thread_ts,
+                channel_id,
+                resp.get("error"),
+            )
+            return
+        for reply in resp.get("messages", []):
+            # The first message comes with every page. A reply that was also
+            # sent to the channel is in the channel history already.
+            if reply.get("ts") == thread_ts:
+                continue
+            if reply.get("subtype") == "thread_broadcast":
+                continue
+            yield reply
+        cursor = resp.get("response_metadata", {}).get("next_cursor", "") or ""
+        if not resp.get("has_more") or not cursor:
+            return
+
+
+def _with_thread_replies(
+    token: str, channel_id: str, messages: List[Dict[str, Any]]
+) -> Iterator[Dict[str, Any]]:
+    """Yield channel *messages*, each followed by the replies in its thread."""
+    for msg in messages:
+        yield msg
+        ts = msg.get("ts", "")
+        # ``reply_count`` is only on the message that started a thread
+        if ts and msg.get("reply_count"):
+            yield from _iter_thread_replies(token, channel_id, ts)
 
 
 def _ts_to_datetime(ts: str) -> datetime:
@@ -525,7 +615,7 @@ class SlackConnector(BaseConnector):
                     break
                 messages: List[Dict[str, Any]] = history_resp.get("messages", [])
 
-                for msg in messages:
+                for msg in _with_thread_replies(token, chan_id, messages):
                     # Skip bot messages and non-content subtypes
                     if msg.get("bot_id") or msg.get("subtype") in (
                         "message_changed",

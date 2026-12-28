@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import runpy
+import sys
+
 import pytest
 
 from ultron import first_run
@@ -583,3 +586,16 @@ def test_setup_answers_are_saved(home, monkeypatch):
     path = first_run.ensure(interactive=True, say=said.append)
     assert first_run.read_keys(path)["ULTRON_PROVIDER"] == "gemini"
     assert said == [f"[OK] Saved {path}"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "hint"),
+    [
+        ("win32", "Start Ultron.cmd --setup"),
+        ("linux", "uv run python -m ultron.launcher --setup --no-start"),
+    ],
+)
+def test_setup_hint_fits_the_system(monkeypatch, platform, hint):
+    # Linux users were told to run a Windows file (#384).
+    monkeypatch.setattr(sys, "platform", platform)
+    assert runpy.run_path(first_run.__file__)["SETUP_HINT"] == hint
