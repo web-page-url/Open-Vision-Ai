@@ -59,23 +59,46 @@ export function parseCopilotFrame(rawJson: string): CopilotStreamEvent | null {
     }
 
     if (kind === 'daypilot_action' || (typeof data.action_id === 'string' && typeof data.action_type === 'string')) {
-      const actionId = String(data.action_id ?? data.id ?? '');
-      const actionType = String(data.action_type ?? 'action');
-      const payload = (typeof data.payload === 'object' && data.payload !== null
-        ? data.payload
+      const act =
+        typeof data.action === 'object' && data.action !== null
+          ? (data.action as Record<string, unknown>)
+          : undefined;
+      const inner =
+        act && typeof act.action === 'object' && act.action !== null
+          ? (act.action as Record<string, unknown>)
+          : undefined;
+
+      const actionId = String(
+        data.action_id ?? act?.action_id ?? inner?.action_id ?? data.id ?? act?.id ?? '',
+      ).trim();
+      if (!actionId) return null;
+
+      const rawType = String(
+        data.action_type ?? act?.action_type ?? act?.kind ?? inner?.kind ?? data.kind ?? 'action',
+      );
+      const actionType = rawType === 'day_plan' ? 'propose_day_plan' : rawType;
+
+      const rawPayload = data.payload ?? act?.payload ?? inner?.payload;
+      const payload = (typeof rawPayload === 'object' && rawPayload !== null
+        ? rawPayload
         : undefined) as Record<string, unknown> | undefined;
-      const title =
-        typeof data.title === 'string' && data.title
-          ? data.title
-          : typeof payload?.title === 'string' && payload.title
-            ? payload.title
-            : actionType.replace(/_/g, ' ');
-      const summary =
-        typeof data.summary === 'string' && data.summary
-          ? data.summary
-          : typeof data.description === 'string' && data.description
-            ? data.description
-            : title;
+
+      const summary = String(
+        data.summary ??
+          act?.summary ??
+          inner?.summary ??
+          data.description ??
+          act?.description ??
+          '',
+      ).trim();
+
+      const title = String(
+        data.title ??
+          act?.title ??
+          (typeof payload?.title === 'string' && payload.title ? payload.title : '') ??
+          '',
+      ).trim() || summary || actionType.replace(/_/g, ' ');
+
       return {
         type: 'daypilot_action',
         card: {
@@ -83,7 +106,7 @@ export function parseCopilotFrame(rawJson: string): CopilotStreamEvent | null {
           action_id: actionId,
           action_type: actionType,
           title,
-          summary,
+          summary: summary || title,
           payload,
           status: 'pending',
         },

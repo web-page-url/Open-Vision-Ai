@@ -313,11 +313,28 @@ def ensure_services() -> list[str]:
             want_omni = False
         else:
             log.info("Starting OmniRoute")
-            if _spawn("OmniRoute", [omni, "--no-open"], out, Path.home()) is None:
+            omni_proc = _spawn("OmniRoute", [omni, "--no-open"], out, Path.home())
+            if omni_proc is None:
                 problems.append(
                     "OmniRoute didn't start: answering from the local model"
                 )
                 want_omni = False
+            else:
+                # Wait for OmniRoute to bind port 20128 before spawning `ultron serve`,
+                # otherwise `ultron serve` can probe 20128 while Node is still booting
+                # (~5-8s) and exit with "No inference engine available" when Ollama is off.
+                deadline = time.monotonic() + 20.0
+                while time.monotonic() < deadline:
+                    if _port_open(20128):
+                        log.info("OmniRoute ready on port 20128")
+                        break
+                    if omni_proc.poll() is not None:
+                        log.warning(
+                            "OmniRoute exited early (code %s)", omni_proc.returncode
+                        )
+                        want_omni = False
+                        break
+                    time.sleep(0.25)
     # Before the server, so the first reply already has a model to fall back to.
     problem = ensure_ollama(
         first_run.ollama_url(), bool(load_settings().get("ollama_autostart")), out

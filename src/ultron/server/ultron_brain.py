@@ -2631,14 +2631,35 @@ def _reply_events_raw(
             if dp_short.get("immediate"):
                 yield dp_short["spoken"]
                 return
+            dp_action = dp_short.get("action") or {
+                "action_id": dp_short["action_id"],
+                "kind": dp_short.get("kind", "action"),
+                "summary": dp_short.get("summary", ""),
+            }
+            dp_kind = str(
+                dp_action.get("kind") or dp_short.get("kind") or "action"
+            )
+            dp_summary = str(
+                dp_action.get("summary") or dp_short.get("summary") or ""
+            )
             _DRAFTS[conv] = {
                 "kind": "daypilot",
                 "action_id": dp_short["action_id"],
-                "action": dp_short["action"],
+                "action": dp_action,
                 "say": dp_short["spoken"],
                 "ts": time.time(),
             }
-            yield {"type": "daypilot_action", "action": dp_short["action"]}
+            yield {
+                "type": "daypilot_action",
+                "action_id": dp_short["action_id"],
+                "action_type": (
+                    "propose_day_plan" if dp_kind == "day_plan" else dp_kind
+                ),
+                "title": dp_summary or dp_kind.replace("_", " "),
+                "summary": dp_summary,
+                "payload": dp_action.get("payload"),
+                "action": dp_action,
+            }
             yield dp_short["spoken"]
             return
     except Exception:
@@ -2962,7 +2983,35 @@ def _reply_events_raw(
             # Read the draft back from code, not the model: what the user
             # approves is exactly what would be sent (no paraphrased recipient).
             if _DRAFTS[conv].get("kind") == "daypilot" and _DRAFTS[conv].get("action"):
-                yield {"type": "daypilot_action", "action": _DRAFTS[conv]["action"]}
+                d_act = _DRAFTS[conv]["action"]
+                d_inner = (
+                    d_act.get("action")
+                    if isinstance(d_act.get("action"), dict)
+                    else {}
+                )
+                d_aid = str(
+                    _DRAFTS[conv].get("action_id")
+                    or d_act.get("action_id")
+                    or d_inner.get("action_id")
+                    or ""
+                )
+                d_kind = str(
+                    d_act.get("kind") or d_inner.get("kind") or "action"
+                )
+                d_summary = str(
+                    d_act.get("summary") or d_inner.get("summary") or ""
+                )
+                yield {
+                    "type": "daypilot_action",
+                    "action_id": d_aid,
+                    "action_type": (
+                        "propose_day_plan" if d_kind == "day_plan" else d_kind
+                    ),
+                    "title": d_summary or d_kind.replace("_", " "),
+                    "summary": d_summary,
+                    "payload": d_act.get("payload") or d_inner.get("payload"),
+                    "action": d_act,
+                }
             yield (" " if shown else "") + _announce(_DRAFTS[conv])
             return
         if conv in _FINAL:

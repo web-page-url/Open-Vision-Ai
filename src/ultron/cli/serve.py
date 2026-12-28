@@ -288,6 +288,15 @@ def serve(
         model_name or config.server.model or config.intelligence.default_model or None
     )
     resolved = get_engine(config, engine_key, model=selection_model)
+    if resolved is None and not os.environ.get("PYTEST_CURRENT_TEST"):
+        # An external local engine (OmniRoute / Ollama) may still be booting.
+        import time as _time
+
+        for _ in range(12):
+            _time.sleep(1.0)
+            resolved = get_engine(config, engine_key, model=selection_model)
+            if resolved is not None:
+                break
     if resolved is None:
         console.print(
             "[red bold]No inference engine available.[/red bold]\n\n"
