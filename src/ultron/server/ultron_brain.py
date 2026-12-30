@@ -2391,6 +2391,24 @@ _SWITCH_LOCAL_MODEL_RE = re.compile(
     r"^(?:switch|change|set|use|select)\s+(?:the\s+|my\s+)?local\s+(?:llm\s+)?model\s+(?:to\s+)?(.+?)[.?!]*$",
     re.I,
 )
+_MORNING_BRIEF_RE = re.compile(
+    r"^(?:good\s+morning|(?:give\s+me\s+|read\s+|what'?s\s+)?(?:my\s+)?(?:morning\s+brief(?:ing)?|daily\s+brief(?:ing)?))[.?!]*$",
+    re.I,
+)
+
+
+def _handle_morning_brief_voice(text: str) -> str | None:
+    """Zero-LLM voice fast-path for the unified DayPilot + Calendar morning brief."""
+    if not _MORNING_BRIEF_RE.fullmatch(text):
+        return None
+    try:
+        from ultron.daypilot.briefings import build_unified_morning_brief
+
+        brief = build_unified_morning_brief()
+        return str(brief.get("spoken") or "").strip() or None
+    except Exception as exc:
+        logger.debug("Unified morning brief voice fast-path skipped: %s", exc)
+        return None
 
 
 def _handle_local_model_voice(text: str) -> str | None:
@@ -2450,6 +2468,9 @@ def _instant(conv: str, said: str) -> str | None:
     local_voice = _handle_local_model_voice(text)
     if local_voice is not None:
         return local_voice
+    morning_voice = _handle_morning_brief_voice(text)
+    if morning_voice is not None:
+        return morning_voice
     for p_re, p_kind in _PROTOCOL_PATTERNS:
         if p_re.fullmatch(text):
             return _run_protocol(conv, p_kind)
@@ -3876,12 +3897,79 @@ def ultron_list_local_models(request: Request) -> dict[str, Any]:
     from ultron.server import assistant_tools, local_models
 
     info = local_models.list_ollama_models(LOCAL_URL, active_model=LOCAL_MODEL)
+    gpu = local_models.detect_gpu_vram()
+    installed_names = {m["name"] for m in info["models"]}
     return {
         **info,
         "active_model": LOCAL_MODEL,
         "local_only_default": LOCAL_ONLY_DEFAULT,
         "vision_model": assistant_tools.VISION_MODEL,
+        "gpu_vram_total_gb": gpu["total_gb"],
+        "gpu_vram_free_gb": gpu["free_gb"],
+        "recommended_models": local_models.get_recommended_models(
+            installed_names, gpu["total_gb"]
+        ),
     }
+
+
+class _PullLocalModelRequest(BaseModel):
+    model: str
+
+
+@ultron_router.post("/v1/ultron/local-model/pull")
+def ultron_pull_local_model(
+    req: _PullLocalModelRequest, request: Request
+) -> StreamingResponse:
+    """Pull a local Ollama model and stream NDJSON download progress."""
+    _check(request, json_body=True)
+    from ultron.server import local_models
+
+    cleaned = (req.model or "").strip()
+    if not local_models.is_valid_model_name(cleaned):
+        raise HTTPException(status_code=400, detail="Invalid Ollama model name.")
+
+    # Quick reachability check so offline Ollama returns clean 503 before streaming
+    probe = local_models.list_ollama_models(LOCAL_URL, active_model=LOCAL_MODEL)
+    if not probe["ollama_running"]:
+        raise HTTPException(
+            status_code=503,
+            detail="Ollama isn't running. Start Ollama first to pull models.",
+        )
+
+    busy = local_models.acquire_pull_slot(cleaned)
+    if busy is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Already pulling '{busy}'. Wait for it to finish or cancel it first.",
+        )
+
+    def _stream():
+        ok = False
+        try:
+            for ev in local_models.stream_ollama_pull(LOCAL_URL, cleaned):
+                if ev.get("done") and not ev.get("error"):
+                    ok = True
+                yield json.dumps(ev, separators=(",", ":")) + "\n"
+        except Exception as exc:
+            logger.warning("Ollama pull failed for %s: %s", cleaned, exc)
+            yield (
+                json.dumps(
+                    {"status": f"Pull failed: {exc}", "error": str(exc), "done": True},
+                    separators=(",", ":"),
+                )
+                + "\n"
+            )
+        finally:
+            local_models.release_pull_slot()
+            if ok:
+                log_action(
+                    "ui",
+                    "local_model_pull",
+                    {"model": cleaned},
+                    f"Pulled local model {cleaned}",
+                )
+
+    return StreamingResponse(_stream(), media_type="application/x-ndjson")
 
 
 @ultron_router.post("/v1/ultron/local-model")

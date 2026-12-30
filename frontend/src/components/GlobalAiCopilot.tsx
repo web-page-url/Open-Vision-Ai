@@ -37,6 +37,7 @@ import {
 import { matchVoiceCommand } from '../lib/copilotVoiceNav';
 import { buildScreenContextPayload } from '../lib/screenContextStore';
 import { CopilotFloatingPill, type ActiveFocusSummary } from './CopilotFloatingPill';
+import { CopilotModelPill } from './CopilotModelPill';
 
 interface QuickPrompt {
   label: string;
@@ -62,10 +63,10 @@ export function getScreenContext(pathname: string): { route: string; screen: str
       route: pathname,
       screen,
       chips: [
+        { label: 'Morning brief', prompt: 'Give me my morning brief' },
         { label: "Today's to-do", prompt: "What is my today's to-do list?" },
         { label: 'My calendar', prompt: 'What is in my calendar today?' },
         { label: 'Prepare best day', prompt: 'Prepare my best day for today' },
-        { label: '+ Add event', prompt: 'Add gym from 6 PM to 7 PM to my calendar today' },
       ],
     };
   }
@@ -980,11 +981,9 @@ export function GlobalAiCopilot({ ssrSnapshot }: GlobalAiCopilotProps = {}) {
               </button>
             </div>
 
-            {/* Row 2: Hint + Action Controls */}
+            {/* Row 2: Active Model Pill + Action Controls */}
             <div className="flex items-center justify-between gap-2 px-4 pb-2.5">
-              <p className="text-[11px] truncate" style={{ color: 'var(--color-text-secondary)' }}>
-                Talk or type · Ctrl+.
-              </p>
+              <CopilotModelPill />
 
               <div className="flex items-center gap-1 shrink-0">
                 <button

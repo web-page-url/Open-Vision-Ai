@@ -7,10 +7,16 @@ immediately with zero server restart and persists across reboots.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
+import shutil
+import subprocess
 import tempfile
+import threading
+import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -294,3 +300,190 @@ def match_installed_model(
             if best is None or score < best[0]:
                 best = (score, name)
     return best[1] if best else None
+
+
+# ---------------------------------------------------------------------------
+# GPU VRAM Detection, Curated Presets & Streaming Pull (Plan 22 Part A)
+# ---------------------------------------------------------------------------
+
+RECOMMENDED_LOCAL_MODELS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "qwen3.5:2b",
+        "parameter_size": "2B",
+        "est_vram_gb": 2.0,
+        "tagline": "Ultra-fast & vision-ready",
+    },
+    {
+        "name": "llama3.2:3b",
+        "parameter_size": "3B",
+        "est_vram_gb": 2.4,
+        "tagline": "Balanced fast chat",
+    },
+    {
+        "name": "gemma3:4b",
+        "parameter_size": "4B",
+        "est_vram_gb": 3.3,
+        "tagline": "Strong reasoning & writing",
+    },
+    {
+        "name": "qwen2.5:7b",
+        "parameter_size": "7B",
+        "est_vram_gb": 5.2,
+        "tagline": "High-quality coding & planning",
+    },
+    {
+        "name": "llama3.1:8b",
+        "parameter_size": "8B",
+        "est_vram_gb": 5.6,
+        "tagline": "General powerhouse",
+    },
+    {
+        "name": "qwen2.5:14b",
+        "parameter_size": "14B",
+        "est_vram_gb": 9.5,
+        "tagline": "Heavyweight local intelligence",
+    },
+)
+
+_GPU_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+_PULL_LOCK = threading.Lock()
+_ACTIVE_PULL_MODEL: str | None = None
+
+
+def detect_gpu_vram(*, force: bool = False) -> dict[str, float | None]:
+    """Return NVIDIA GPU total/free VRAM in GB (cached 5s), or None values."""
+    now = time.monotonic()
+    if not force and _GPU_CACHE["data"] is not None and (now - _GPU_CACHE["ts"]) < 5.0:
+        return dict(_GPU_CACHE["data"])
+
+    result: dict[str, float | None] = {"total_gb": None, "free_gb": None}
+    smi = shutil.which("nvidia-smi")
+    if smi:
+        try:
+            out = subprocess.run(
+                [
+                    smi,
+                    "--query-gpu=memory.total,memory.free",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            ).stdout.strip()
+            if out:
+                first = out.splitlines()[0]
+                total_mb, free_mb = (float(x.strip()) for x in first.split(",")[:2])
+                result = {
+                    "total_gb": round(total_mb / 1024.0, 1),
+                    "free_gb": round(free_mb / 1024.0, 1),
+                }
+        except Exception as exc:
+            logger.debug("nvidia-smi VRAM probe skipped: %s", exc)
+
+    _GPU_CACHE["ts"] = now
+    _GPU_CACHE["data"] = result
+    return dict(result)
+
+
+def compute_vram_fit(est_vram_gb: float, total_gb: float | None) -> str:
+    """Classify whether a model fits on the detected GPU VRAM."""
+    if total_gb is None or total_gb <= 0:
+        return "unknown"
+    if est_vram_gb <= total_gb * 0.78:
+        return "fits"
+    if est_vram_gb <= total_gb * 0.98:
+        return "tight"
+    return "too_large"
+
+
+def get_recommended_models(
+    installed_names: set[str],
+    gpu_vram_total_gb: float | None,
+) -> list[dict[str, Any]]:
+    """Return curated local models annotated with installed status and VRAM fit."""
+    lower_installed = {n.lower() for n in installed_names}
+    items: list[dict[str, Any]] = []
+    for preset in RECOMMENDED_LOCAL_MODELS:
+        name = preset["name"]
+        est = float(preset["est_vram_gb"])
+        items.append(
+            {
+                "name": name,
+                "parameter_size": preset["parameter_size"],
+                "est_vram_gb": est,
+                "tagline": preset["tagline"],
+                "installed": name.lower() in lower_installed,
+                "fit": compute_vram_fit(est, gpu_vram_total_gb),
+            }
+        )
+    return items
+
+
+def acquire_pull_slot(model: str) -> str | None:
+    """Reserve the single active pull slot. Returns existing model name if busy."""
+    global _ACTIVE_PULL_MODEL
+    with _PULL_LOCK:
+        if _ACTIVE_PULL_MODEL is not None:
+            return _ACTIVE_PULL_MODEL
+        _ACTIVE_PULL_MODEL = model
+        return None
+
+
+def release_pull_slot() -> None:
+    """Release the active pull slot."""
+    global _ACTIVE_PULL_MODEL
+    with _PULL_LOCK:
+        _ACTIVE_PULL_MODEL = None
+
+
+def stream_ollama_pull(
+    host: str | None,
+    model: str,
+) -> Iterator[dict[str, Any]]:
+    """Stream progress dicts from Ollama /api/pull with no read timeout."""
+    base = (host or ollama_host()).rstrip("/")
+    timeout = httpx.Timeout(connect=5.0, read=None, write=10.0, pool=5.0)
+    with httpx.stream(
+        "POST",
+        f"{base}/api/pull",
+        json={"name": model.strip(), "stream": True},
+        timeout=timeout,
+    ) as resp:
+        resp.raise_for_status()
+        saw_success = False
+        for raw_line in resp.iter_lines():
+            line = (raw_line or "").strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("error"):
+                yield {
+                    "status": str(ev["error"]),
+                    "error": str(ev["error"]),
+                    "done": True,
+                }
+                return
+            status = str(ev.get("status") or "pulling")
+            completed = int(ev.get("completed") or 0)
+            total = int(ev.get("total") or 0)
+            pct = (
+                min(100, max(0, round((completed / total) * 100)))
+                if total > 0
+                else (100 if status == "success" else None)
+            )
+            done = status == "success"
+            if done:
+                saw_success = True
+            yield {
+                "status": status,
+                "completed": completed,
+                "total": total,
+                "percent": pct,
+                "done": done,
+            }
+        if not saw_success:
+            yield {"status": "success", "percent": 100, "done": True}

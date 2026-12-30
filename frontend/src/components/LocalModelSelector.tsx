@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Check, Cpu, Power, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronUp, Cpu, Download, Power, RefreshCw, X } from 'lucide-react';
 import {
   fetchLocalModels,
   freeLocalVram,
   LOCAL_MODEL_CHANGED_EVENT,
+  pullLocalModel,
   selectLocalModel,
   type LocalModelChangedDetail,
   type LocalModelsResponse,
+  type PullProgressEvent,
+  type RecommendedLocalModel,
 } from '../lib/localModelsApi';
 
 export interface LocalModelSelectorProps {
@@ -18,6 +21,19 @@ export interface LocalModelSelectorProps {
 function formatVram(vramMb: number): string {
   if (vramMb >= 1024) return `${(vramMb / 1024).toFixed(1)} GB`;
   return `${vramMb} MB`;
+}
+
+function fitBadgeStyle(fit: RecommendedLocalModel['fit']): { label: string; bg: string; color: string } {
+  switch (fit) {
+    case 'fits':
+      return { label: 'Fits GPU', bg: 'rgba(34, 197, 94, 0.14)', color: '#4ade80' };
+    case 'tight':
+      return { label: 'Tight', bg: 'rgba(245, 158, 11, 0.14)', color: '#fbbf24' };
+    case 'too_large':
+      return { label: 'Too Large', bg: 'rgba(239, 68, 68, 0.14)', color: '#f87171' };
+    default:
+      return { label: 'CPU / Auto', bg: 'var(--color-bg-tertiary)', color: 'var(--color-text-tertiary)' };
+  }
 }
 
 export function LocalModelSelector({
@@ -32,6 +48,11 @@ export function LocalModelSelector({
   const [busyVram, setBusyVram] = useState(false);
   const [unloadPrevious, setUnloadPrevious] = useState(true);
   const [feedback, setFeedback] = useState<{ text: string; kind: 'success' | 'error' } | null>(null);
+  const [showPull, setShowPull] = useState(false);
+  const [pullInput, setPullInput] = useState('');
+  const [pullingModel, setPullingModel] = useState<string | null>(null);
+  const [pullProgress, setPullProgress] = useState<PullProgressEvent | null>(null);
+  const pullAbortRef = useRef<AbortController | null>(null);
 
   const notify = useCallback(
     (text: string, kind: 'success' | 'error' = 'success') => {
@@ -141,6 +162,35 @@ export function LocalModelSelector({
     }
   };
 
+  const handlePullModel = async (targetName: string) => {
+    const cleaned = targetName.trim();
+    if (!cleaned || pullingModel) return;
+    const ctrl = new AbortController();
+    pullAbortRef.current = ctrl;
+    setPullingModel(cleaned);
+    setPullProgress({ status: 'connecting to Ollama...', percent: 0, done: false });
+    try {
+      await pullLocalModel(cleaned, (ev) => setPullProgress(ev), ctrl.signal);
+      notify(`Pulled ${cleaned}. Click it above to activate.`, 'success');
+      setPullInput('');
+      await refresh();
+    } catch (err) {
+      if (ctrl.signal.aborted) {
+        notify(`Cancelled download of ${cleaned}.`, 'error');
+      } else {
+        notify(err instanceof Error ? err.message : `Failed to pull ${cleaned}`, 'error');
+      }
+    } finally {
+      pullAbortRef.current = null;
+      setPullingModel(null);
+      setPullProgress(null);
+    }
+  };
+
+  const handleCancelPull = () => {
+    pullAbortRef.current?.abort();
+  };
+
   if (variant === 'compact') {
     const models = data?.models ?? [];
     const active = data?.active_model ?? '';
@@ -209,6 +259,8 @@ export function LocalModelSelector({
   const active = data?.active_model ?? '';
   const localOnly = !!data?.local_only_default;
   const visionModel = data?.vision_model ?? '';
+  const gpuTotalGb = data?.gpu_vram_total_gb ?? null;
+  const recommended = data?.recommended_models ?? [];
 
   return (
     <div className="space-y-3">
@@ -237,9 +289,35 @@ export function LocalModelSelector({
             />
             {loading ? 'Checking...' : running ? 'Ollama Running' : 'Ollama Offline'}
           </span>
+          {gpuTotalGb !== null && gpuTotalGb > 0 && (
+            <span
+              className="px-2 py-0.5 rounded-full text-[10px] font-medium"
+              style={{
+                background: 'var(--color-bg-tertiary)',
+                color: 'var(--color-text-secondary)',
+              }}
+            >
+              GPU · {gpuTotalGb.toFixed(1)} GB VRAM
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowPull((v) => !v)}
+            aria-expanded={showPull}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer"
+            style={{
+              background: showPull ? 'rgba(34, 211, 238, 0.14)' : 'var(--color-bg-tertiary)',
+              color: showPull ? 'var(--color-accent)' : 'var(--color-text-secondary)',
+              border: '1px solid var(--color-border)',
+            }}
+          >
+            <Download size={12} />
+            Pull Model
+            {showPull ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+          </button>
           <button
             type="button"
             onClick={() => void refresh()}
@@ -421,6 +499,133 @@ export function LocalModelSelector({
               </button>
             );
           })}
+        </div>
+      )}
+
+      {/* Collapsible One-Click Model Pull & VRAM Fit Advisor */}
+      {showPull && (
+        <div
+          className="p-3 rounded-lg space-y-2.5"
+          style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)' }}
+        >
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={pullInput}
+              onChange={(e) => setPullInput(e.target.value)}
+              placeholder="e.g. llama3.2:3b or qwen2.5:7b"
+              disabled={!running || !!pullingModel}
+              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-md text-xs"
+              style={{
+                background: 'var(--color-bg-secondary)',
+                color: 'var(--color-text)',
+                border: '1px solid var(--color-border)',
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && pullInput.trim()) {
+                  void handlePullModel(pullInput);
+                }
+              }}
+            />
+            <button
+              type="button"
+              disabled={!running || !pullInput.trim() || !!pullingModel}
+              onClick={() => void handlePullModel(pullInput)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer disabled:opacity-45"
+              style={{
+                background: 'var(--color-accent)',
+                color: '#09090b',
+              }}
+            >
+              <Download size={12} />
+              Pull
+            </button>
+          </div>
+
+          {pullingModel && pullProgress && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="truncate" style={{ color: 'var(--color-text)' }}>
+                  Pulling <code>{pullingModel}</code> — {pullProgress.status}
+                  {typeof pullProgress.percent === 'number' ? ` (${pullProgress.percent}%)` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCancelPull}
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] cursor-pointer"
+                  style={{ background: 'rgba(239, 68, 68, 0.14)', color: '#f87171' }}
+                >
+                  <X size={10} /> Cancel
+                </button>
+              </div>
+              <div
+                className="w-full h-1.5 rounded-full overflow-hidden"
+                style={{ background: 'var(--color-bg-tertiary)' }}
+              >
+                <div
+                  className="h-full transition-all"
+                  style={{
+                    width: `${typeof pullProgress.percent === 'number' ? pullProgress.percent : 15}%`,
+                    background: 'var(--color-accent)',
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {recommended.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {recommended.map((preset) => {
+                const badge = fitBadgeStyle(preset.fit);
+                return (
+                  <div
+                    key={preset.name}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md"
+                    style={{
+                      background: 'var(--color-bg-secondary)',
+                      border: '1px solid var(--color-border)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-medium truncate" style={{ color: 'var(--color-text)' }}>
+                          {preset.name}
+                        </span>
+                        <span
+                          className="px-1.5 py-0.5 rounded text-[9px] font-semibold"
+                          style={{ background: badge.bg, color: badge.color }}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+                      <div className="text-[10px] truncate" style={{ color: 'var(--color-text-tertiary)' }}>
+                        ~{preset.est_vram_gb.toFixed(1)} GB · {preset.tagline}
+                      </div>
+                    </div>
+                    {preset.installed ? (
+                      <span className="text-[10px] font-medium shrink-0" style={{ color: '#4ade80' }}>
+                        Installed
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!running || !!pullingModel}
+                        onClick={() => void handlePullModel(preset.name)}
+                        className="px-2 py-0.5 rounded text-[10px] font-medium shrink-0 cursor-pointer disabled:opacity-45"
+                        style={{
+                          background: 'var(--color-bg-tertiary)',
+                          color: 'var(--color-text)',
+                          border: '1px solid var(--color-border)',
+                        }}
+                      >
+                        Pull
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

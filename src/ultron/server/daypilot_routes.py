@@ -1238,3 +1238,12 @@ def weekly_review_carryover_route(
     return apply_monday_carryover(
         req.task_ids, repo=get_daypilot_repo(), target_date=req.target_date
     )
+
+
+@daypilot_router.get("/morning-brief")
+def morning_brief_route(request: Request) -> dict[str, Any]:
+    """Return a unified spoken & structured DayPilot + Calendar morning brief."""
+    check_ultron_request(request)
+    from ultron.daypilot.briefings import build_unified_morning_brief
+
+    return build_unified_morning_brief(get_daypilot_repo())

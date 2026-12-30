@@ -888,6 +888,8 @@ export const daypilotApi = {
       endDate ? `/weekly-review?end_date=${encodeURIComponent(endDate)}` : '/weekly-review',
     ),
 
+  getMorningBrief: () => dpFetch<UnifiedMorningBrief>('/morning-brief'),
+
   applyMondayCarryover: (task_ids: string[], target_date?: string) =>
     dpFetch<{ ok: boolean; target_date: string; moved_count: number }>('/weekly-review/carryover', {
       method: 'POST',
@@ -998,4 +1000,32 @@ export interface WeeklyReviewData {
     postpone_count: number;
   }>;
   spoken_summary: string;
+}
+
+export interface UnifiedMorningBrief {
+  local_date: string;
+  greeting: string;
+  date_label: string;
+  top_action: string | null;
+  meetings: Array<{
+    id: string;
+    title: string;
+    start_min: number;
+    end_min: number;
+    time_label: string;
+    pillar: string;
+    source: string;
+  }>;
+  focus_blocks: Array<{
+    id: string;
+    title: string;
+    start_min: number;
+    end_min: number;
+    time_label: string;
+    pillar: string;
+    source: string;
+  }>;
+  open_tasks_count: number;
+  completed_tasks_count: number;
+  spoken: string;
 }

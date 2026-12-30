@@ -281,3 +281,119 @@ def ack_briefing(
         "status": status,
         "snooze_until_utc": snooze_until,
     }
+
+
+def _fmt_min_12h(minutes: int) -> str:
+    """Format minutes-from-midnight into compact 12-hour speech time."""
+    h = (minutes // 60) % 24
+    m = minutes % 60
+    suffix = "AM" if h < 12 else "PM"
+    h12 = h % 12 or 12
+    return f"{h12}:{m:02d} {suffix}" if m else f"{h12} {suffix}"
+
+
+def build_unified_morning_brief(
+    repo: DayPilotRepo | None = None,
+    *,
+    now_local: datetime | None = None,
+    user_id: str = DEFAULT_USER_ID,
+) -> dict[str, Any]:
+    """Build a unified spoken & structured morning brief from real DayPilot state.
+
+    Combines today's top ranked priority, scheduled focus blocks, synced calendar
+    meetings (.ics / external), and open/completed task counts into a concise
+    <= 85-word spoken briefing. Never throws on empty schedules.
+    """
+    r = repo or get_daypilot_repo()
+    settings = r.get_settings(user_id)
+    tz = ZoneInfo(settings.timezone)
+    now_dt = now_local or datetime.now(tz)
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=tz)
+    today = (
+        now_dt.date().isoformat() if now_local else local_today_str(settings.timezone)
+    )
+    h = now_dt.hour
+    greeting = (
+        "Good morning"
+        if 4 <= h < 12
+        else "Good afternoon" if 12 <= h < 17 else "Good evening"
+    )
+    date_label = now_dt.strftime("%A, %B %d").replace(" 0", " ")
+
+    all_tasks = r.list_tasks(user_id=user_id)
+    today_tasks = [
+        t for t in all_tasks if t.scheduled_date == today and t.status != "archived"
+    ]
+    open_tasks = [t for t in today_tasks if t.status != "done"]
+    done_tasks = [t for t in today_tasks if t.status == "done"]
+
+    blocks = [
+        b
+        for b in r.list_blocks(local_date=today, user_id=user_id)
+        if getattr(b, "status", "planned") not in ("cancelled", "skipped")
+    ]
+    meetings: list[dict[str, Any]] = []
+    focus_blocks: list[dict[str, Any]] = []
+    for b in blocks:
+        is_ics = bool(getattr(b, "ics_uid", None))
+        cat = str(getattr(b, "category", "life") or "life")
+        entry = {
+            "id": b.id,
+            "title": b.title,
+            "start_min": b.start_min,
+            "end_min": b.end_min,
+            "time_label": _fmt_min_12h(b.start_min),
+            "pillar": cat,
+            "source": "ics" if is_ics else "manual",
+        }
+        if is_ics or cat.lower() == "commitment":
+            meetings.append(entry)
+        else:
+            focus_blocks.append(entry)
+
+    ranked, _ = rank_next_action(
+        open_tasks, heavy_workday=settings.heavy_workday_mode
+    )
+    top_action = ranked.title if ranked else (open_tasks[0].title if open_tasks else "")
+
+    parts: list[str] = [f"{greeting}. It's {date_label}."]
+    if top_action:
+        parts.append(f"Your top priority is {top_action}.")
+    if meetings:
+        mt_list = ", ".join(
+            f"{m['title']} at {m['time_label']}" for m in meetings[:2]
+        )
+        parts.append(
+            f"On your calendar: {mt_list}."
+            if len(meetings) <= 2
+            else f"You have {len(meetings)} calendar events, starting with {mt_list}."
+        )
+    if focus_blocks:
+        fb = focus_blocks[0]
+        parts.append(
+            f"First focus block: {fb['title']} at {fb['time_label']}."
+        )
+    if open_tasks or done_tasks:
+        parts.append(
+            f"Tasks: {len(open_tasks)} open"
+            + (f" and {len(done_tasks)} done." if done_tasks else ".")
+        )
+    elif not meetings and not focus_blocks:
+        parts.append(
+            "Your DayPilot schedule is clear today. "
+            "Say 'Prepare my best day' to plan it."
+        )
+
+    spoken = _cap_words(" ".join(parts), limit=85)
+    return {
+        "local_date": today,
+        "greeting": greeting,
+        "date_label": date_label,
+        "top_action": top_action or None,
+        "meetings": meetings[:5],
+        "focus_blocks": focus_blocks[:5],
+        "open_tasks_count": len(open_tasks),
+        "completed_tasks_count": len(done_tasks),
+        "spoken": spoken,
+    }
