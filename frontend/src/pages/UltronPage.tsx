@@ -24,7 +24,15 @@ import { HudCommandPalette, type PaletteItem } from '../components/HudCommandPal
 import { PersonaStudioModal } from '../components/PersonaStudioModal';
 import { HealthCenterDrawer } from '../components/HealthCenterDrawer';
 import { HudFocusPill } from '../components/daypilot/HudFocusPill';
+import { LocalModelSelector } from '../components/LocalModelSelector';
 import { daypilotApi } from '../lib/daypilotApi';
+import {
+  fetchLocalModels,
+  LOCAL_MODEL_CHANGED_EVENT,
+  selectLocalModel,
+  type LocalModelChangedDetail,
+  type LocalModelInfo,
+} from '../lib/localModelsApi';
 import { PhoneHud, PilotAbout, PilotButton, useBack, type PilotCard, type Sheet } from '../components/PhoneHud';
 import { notesSeen, unseenNotes, type Notes } from '../lib/releaseNotes';
 import { PhoneSettings, pageBefore, WhatsNew, type SettingsPage } from '../components/PhoneSettings';
@@ -412,6 +420,28 @@ export function UltronPage() {
   const [showHealthDrawer, setShowHealthDrawer] = useState(false);
   const [stoppingLocal, setStoppingLocal] = useState(false);
   const [localStopMsg, setLocalStopMsg] = useState('');
+  const [activeLocalModel, setActiveLocalModel] = useState(LOCAL_MODEL);
+  const [localModelsList, setLocalModelsList] = useState<LocalModelInfo[]>([]);
+  useEffect(() => {
+    if (onPhone()) return;
+    let alive = true;
+    void fetchLocalModels()
+      .then((res) => {
+        if (!alive) return;
+        if (res.active_model) setActiveLocalModel(res.active_model);
+        setLocalModelsList(res.models || []);
+      })
+      .catch(() => undefined);
+    const onChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<LocalModelChangedDetail>).detail;
+      if (detail?.active_model) setActiveLocalModel(detail.active_model);
+    };
+    window.addEventListener(LOCAL_MODEL_CHANGED_EVENT, onChanged);
+    return () => {
+      alive = false;
+      window.removeEventListener(LOCAL_MODEL_CHANGED_EVENT, onChanged);
+    };
+  }, []);
   const stopLocalLlm = useCallback(async () => {
     setStoppingLocal(true);
     setLocalStopMsg('');
@@ -3574,9 +3604,14 @@ export function UltronPage() {
               <Tip text="Cloud first asks the free cloud router first and falls back to the local Ollama model. Local only never sends your prompt off this PC (slower).">
                 <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
                   <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
-                  <option value="qwen3.5:2b">Local only (private, slower)</option>
+                  <option value="qwen3.5:2b">Local only — {activeLocalModel} (private, slower)</option>
                 </select>
               </Tip>
+            </label>
+
+            <label>
+              <span>Local model (Ollama)</span>
+              <LocalModelSelector variant="compact" />
             </label>
 
             <label>
@@ -3944,12 +3979,30 @@ export function UltronPage() {
             {
               id: 'act-model',
               group: 'System',
-              label: settings.model === 'qwen3.5:2b' ? 'Switch Brain to Cloud (Auto-Fallback)' : 'Switch Brain to Local-Only (Ollama)',
-              hint: settings.model === 'qwen3.5:2b' ? 'Currently Local-Only' : 'Currently Cloud + Local Fallback',
+              label: settings.model === 'qwen3.5:2b' ? 'Switch Brain to Cloud (Auto-Fallback)' : `Switch Brain to Local-Only (${activeLocalModel})`,
+              hint: settings.model === 'qwen3.5:2b' ? `Currently Local-Only (${activeLocalModel})` : 'Currently Cloud + Local Fallback',
               badge: settings.model === 'qwen3.5:2b' ? 'Local' : 'Cloud',
               keywords: 'model brain cloud local ollama gemini',
               onSelect: () => update({ model: settings.model === 'qwen3.5:2b' ? 'ultron-free' : 'qwen3.5:2b' }),
             },
+            ...localModelsList.map<PaletteItem>((m) => ({
+              id: `local-model-${m.name}`,
+              group: 'Local Models',
+              label: `Use Local Model: ${m.name}`,
+              hint: [m.parameter_size, m.size_gb > 0 ? `${m.size_gb.toFixed(1)} GB` : '', m.loaded ? 'In VRAM' : '']
+                .filter(Boolean)
+                .join(' · '),
+              badge: m.name === activeLocalModel ? 'Active' : m.parameter_size || 'Ollama',
+              keywords: `local model ollama switch ${m.name} ${m.parameter_size}`,
+              onSelect: () => {
+                void selectLocalModel({ model: m.name, unload_previous: true })
+                  .then((res) => {
+                    setActiveLocalModel(res.active_model);
+                    setLog((l) => [...l, { role: 'system', text: `Switched local LLM to ${res.active_model}.` }]);
+                  })
+                  .catch(() => undefined);
+              },
+            })),
             {
               id: 'act-look',
               group: 'Appearance',

@@ -204,7 +204,54 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
 
 
 LOCAL_URL = ollama_host()
-LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
+LOCAL_MODEL = (
+    os.environ.get("OMNIROUTE_LOCAL_FALLBACK")
+    or os.environ.get("ULTRON_LOCAL_MODEL")
+    or "qwen3.5:2b"
+)
+LOCAL_ONLY_DEFAULT = os.environ.get("ULTRON_LOCAL_ONLY", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+)
+
+
+def get_local_model() -> str:
+    """Return the active local Ollama chat model."""
+    return LOCAL_MODEL
+
+
+def get_local_only_default() -> bool:
+    """Return whether requests without an explicit local_only flag default to local."""
+    return LOCAL_ONLY_DEFAULT
+
+
+def set_local_model(
+    model: str | None = None,
+    *,
+    local_only: bool | None = None,
+) -> dict[str, Any]:
+    """Hot-swap the active local Ollama chat model and/or default local-only routing.
+
+    Never modifies ULTRON_VISION_MODEL so screen-reading stays intact.
+    """
+    global LOCAL_MODEL, LOCAL_ONLY_DEFAULT
+    previous = LOCAL_MODEL
+    if model is not None:
+        cleaned = model.strip()
+        LOCAL_MODEL = cleaned
+        os.environ["OMNIROUTE_LOCAL_FALLBACK"] = cleaned
+        os.environ["ULTRON_LOCAL_MODEL"] = cleaned
+        if _BRAIN.get("model") == previous:
+            _BRAIN["model"] = cleaned
+    if local_only is not None:
+        LOCAL_ONLY_DEFAULT = bool(local_only)
+        os.environ["ULTRON_LOCAL_ONLY"] = "1" if LOCAL_ONLY_DEFAULT else "0"
+    return {
+        "previous_model": previous,
+        "active_model": LOCAL_MODEL,
+        "local_only_default": LOCAL_ONLY_DEFAULT,
+    }
 
 _WAKE_NAMES_RE_STR = ""
 _YES = re.compile(r"^$")
@@ -2335,12 +2382,74 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
 ]
 
 
+_LIST_LOCAL_MODELS_RE = re.compile(
+    r"^(?:what|which|list|show)(?:\s+are)?(?:\s+my|\s+the)?\s+local\s+(?:llm\s+)?models?"
+    r"(?:\s+(?:do\s+i\s+have|are\s+installed|available|am\s+i\s+using|is\s+active))?[.?!]*$",
+    re.I,
+)
+_SWITCH_LOCAL_MODEL_RE = re.compile(
+    r"^(?:switch|change|set|use|select)\s+(?:the\s+|my\s+)?local\s+(?:llm\s+)?model\s+(?:to\s+)?(.+?)[.?!]*$",
+    re.I,
+)
+
+
+def _handle_local_model_voice(text: str) -> str | None:
+    """Zero-LLM voice fast-path for listing or switching local Ollama models."""
+    from ultron.server import local_models
+
+    if _LIST_LOCAL_MODELS_RE.fullmatch(text):
+        info = local_models.list_ollama_models(LOCAL_URL, active_model=LOCAL_MODEL)
+        if not info["ollama_running"]:
+            return (
+                f"Ollama isn't running right now. Your saved local model is {LOCAL_MODEL}."
+            )
+        models = info["models"]
+        if not models:
+            return (
+                f"Ollama is running, but no local chat models are installed yet. "
+                f"Your configured model is {LOCAL_MODEL}."
+            )
+        names = ", ".join(m["name"] for m in models[:6])
+        extra = f" and {len(models) - 6} more" if len(models) > 6 else ""
+        return f"Your active local model is {LOCAL_MODEL}. Installed models: {names}{extra}."
+
+    m = _SWITCH_LOCAL_MODEL_RE.fullmatch(text)
+    if not m:
+        return None
+    wanted = m.group(1).strip()
+    if not wanted:
+        return None
+    info = local_models.list_ollama_models(LOCAL_URL, active_model=LOCAL_MODEL)
+    if not info["ollama_running"]:
+        return "Ollama isn't running right now, so I can't verify or switch local models."
+    matched = local_models.match_installed_model(wanted, info["models"])
+    if not matched:
+        avail = ", ".join(x["name"] for x in info["models"][:5]) or "none"
+        return f"I couldn't find a local model matching '{wanted}'. Installed: {avail}."
+    prev = LOCAL_MODEL
+    unloaded = False
+    if prev != matched:
+        unloaded = local_models.unload_ollama_model(LOCAL_URL, prev)
+    set_local_model(matched)
+    local_models.persist_local_model_env(matched)
+    log_action(
+        "voice",
+        "local_model_switch",
+        {"previous": prev, "model": matched, "unloaded": unloaded},
+        f"Switched local model to {matched}",
+    )
+    return f"Switched your local model to {matched}."
+
+
 def _instant(conv: str, said: str) -> str | None:
     m_switch = _SWITCH_PERSONA_RE.fullmatch(said.strip())
     if m_switch:
         result = _run_tool(conv, "switch_persona", {"persona": m_switch.group(1)}, said)
         return _FINAL.pop(conv, result)
     text = _FILLER.sub("", said.strip())
+    local_voice = _handle_local_model_voice(text)
+    if local_voice is not None:
+        return local_voice
     for p_re, p_kind in _PROTOCOL_PATTERNS:
         if p_re.fullmatch(text):
             return _run_protocol(conv, p_kind)
@@ -3192,7 +3301,7 @@ class _ReplyRequest(BaseModel):
     messages: list[dict[str, Any]]
     # The HUD asks for status frames (effort, tool use) mixed into the stream.
     events: bool = False
-    local_only: bool = False
+    local_only: bool | None = None
     # Vision mode: one webcam frame (JPEG data URL) to answer about. Never stored.
     image: str | None = Field(None, max_length=3_000_000)
     # Heard rather than typed: answering a pending action then needs a voice match.
@@ -3226,9 +3335,12 @@ def ultron_reply(req: _ReplyRequest, request: Request) -> dict[str, Any]:
     _check(request, json_body=True)
     if _unverified_spoken_reply(req.conversation_id, req.spoken, req.messages):
         return {"text": _UNVERIFIED.strip(), "draft_pending": True}
+    effective_local = (
+        LOCAL_ONLY_DEFAULT if req.local_only is None else bool(req.local_only)
+    )
     try:
         text, pending = reply(
-            req.conversation_id, req.messages, local_only=req.local_only
+            req.conversation_id, req.messages, local_only=effective_local
         )
     except _NoBrain as exc:
         logger.warning("Ultron reply failed: %s", exc)
@@ -3278,6 +3390,9 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                     yield event_frame({"type": "tool", "name": "look", "phase": "end"})
                 logger.info("Vision mode saw: %s", seen[:160])
                 messages = vision_mode.with_view(messages, seen)
+            effective_local = (
+                LOCAL_ONLY_DEFAULT if req.local_only is None else bool(req.local_only)
+            )
             # Plan 18 #4: Sanitize and inject lightweight active-screen context (privacy-guarded)
             if isinstance(req.context, dict) and req.context:
                 ctx_parts: list[str] = []
@@ -3295,7 +3410,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
                     ft_restricted = bool(ft.get("career_restricted"))
                     ft_title = (
                         "[Career-restricted task]"
-                        if ft_restricted and not req.local_only
+                        if ft_restricted and not effective_local
                         else str(ft.get("title"))[:80]
                     )
                     ctx_parts.append(f"focused_task={ft_title}")
@@ -3308,7 +3423,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
 
             ev_stream = (
                 reply_events(req.conversation_id, messages, local_only=True)
-                if req.local_only
+                if effective_local
                 else reply_events(req.conversation_id, messages)
             )
             for item in ev_stream:
@@ -3323,8 +3438,11 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
         except Exception as exc:
             logger.warning("Ultron stream failed: %s", exc)
             detail = _explain_brain_error(exc)
+            effective_local = (
+                LOCAL_ONLY_DEFAULT if req.local_only is None else bool(req.local_only)
+            )
             if (
-                req.local_only
+                effective_local
                 and isinstance(exc, _UNREACHABLE)
                 and not isinstance(exc, _NoBrain)
             ):
@@ -3743,6 +3861,89 @@ def ultron_local_stop(request: Request) -> dict[str, Any]:
     """Stop local Ollama server/runner processes to free GPU VRAM."""
     _check(request)
     return stop_local_llm()
+
+
+class _LocalModelRequest(BaseModel):
+    model: str | None = None
+    unload_previous: bool = True
+    local_only: bool | None = None
+
+
+@ultron_router.get("/v1/ultron/local-models")
+def ultron_list_local_models(request: Request) -> dict[str, Any]:
+    """Return installed local Ollama chat models, live VRAM state, and active selection."""
+    _check(request)
+    from ultron.server import assistant_tools, local_models
+
+    info = local_models.list_ollama_models(LOCAL_URL, active_model=LOCAL_MODEL)
+    return {
+        **info,
+        "active_model": LOCAL_MODEL,
+        "local_only_default": LOCAL_ONLY_DEFAULT,
+        "vision_model": assistant_tools.VISION_MODEL,
+    }
+
+
+@ultron_router.post("/v1/ultron/local-model")
+def ultron_select_local_model(
+    req: _LocalModelRequest, request: Request
+) -> dict[str, Any]:
+    """Hot-swap the active local Ollama chat model and/or local-only default."""
+    _check(request, json_body=True)
+    from ultron.server import local_models
+
+    if req.model is None and req.local_only is None:
+        raise HTTPException(
+            status_code=400, detail="Provide 'model' and/or 'local_only'."
+        )
+
+    cleaned_model: str | None = None
+    if req.model is not None:
+        cleaned_model = req.model.strip()
+        if not local_models.is_valid_model_name(cleaned_model):
+            raise HTTPException(status_code=400, detail="Invalid Ollama model name.")
+        if local_models.is_embedding_model(cleaned_model):
+            raise HTTPException(
+                status_code=400,
+                detail=f"'{cleaned_model}' is an embedding model and cannot be used for chat.",
+            )
+        info = local_models.list_ollama_models(LOCAL_URL, active_model=LOCAL_MODEL)
+        if info["ollama_running"]:
+            installed_names = {m["name"] for m in info["models"]}
+            if cleaned_model not in installed_names:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Model '{cleaned_model}' is not installed. Run: ollama pull {cleaned_model}",
+                )
+
+    previous = LOCAL_MODEL
+    unloaded = False
+    if cleaned_model and req.unload_previous and cleaned_model != previous:
+        unloaded = local_models.unload_ollama_model(LOCAL_URL, previous)
+
+    state = set_local_model(cleaned_model, local_only=req.local_only)
+    persisted = local_models.persist_local_model_env(
+        cleaned_model, local_only=req.local_only
+    )
+    log_action(
+        "ui",
+        "local_model_switch",
+        {
+            "previous": previous,
+            "model": state["active_model"],
+            "unloaded": unloaded,
+            "local_only": state["local_only_default"],
+        },
+        f"Switched local model to {state['active_model']}",
+    )
+    return {
+        "ok": True,
+        "active_model": state["active_model"],
+        "previous_model": previous,
+        "unloaded_previous": unloaded,
+        "local_only_default": state["local_only_default"],
+        "persisted": persisted,
+    }
 
 
 def machine_stats(sample: float | None = None) -> dict[str, Any]:

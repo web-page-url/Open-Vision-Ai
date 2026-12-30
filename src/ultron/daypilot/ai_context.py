@@ -500,7 +500,11 @@ def _call_llm_for_daypilot(
     ]
     if ai_mode == "local":
         host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
-        model = os.environ.get("ULTRON_LOCAL_MODEL", "qwen3.5:2b")
+        model = (
+            os.environ.get("ULTRON_LOCAL_MODEL")
+            or os.environ.get("OMNIROUTE_LOCAL_FALLBACK")
+            or "qwen3.5:2b"
+        )
         resp = httpx.post(
             f"{host}/api/chat",
             json={"model": model, "messages": messages, "stream": False},

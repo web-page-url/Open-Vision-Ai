@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Bell, Calendar, Database, Download, Lock, Palette, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ThemeSwitcher } from '../ThemeSwitcher';
+import { LocalModelSelector } from '../LocalModelSelector';
 import { ExternalSyncCard } from './ExternalSyncCard';
 import { VoiceMacrosCard } from './VoiceMacrosCard';
 import {
@@ -294,6 +295,12 @@ export function DayPilotSettings({ onChanged }: DayPilotSettingsProps) {
           <p className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
             Hard Privacy Guarantee: <code>pillar == "office"</code> and <code>career_restricted</code> records are structurally stripped before any cloud LLM prompt or tool output.
           </p>
+          <div className="pt-3 border-t" style={{ borderColor: 'var(--color-border)' }}>
+            <LocalModelSelector
+              variant="card"
+              onStatusMessage={(msg, kind) => (kind === 'error' ? toast.error(msg) : toast.success(msg))}
+            />
+          </div>
           <div className="pt-2 border-t flex items-center justify-between gap-2" style={{ borderColor: 'var(--color-border)' }}>
             <span className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
               Coach chat retention: {settings.chat_retention_days} days
