@@ -35,7 +35,7 @@ DEFAULT_OLLAMA = "http://localhost:11434"
 # Ollama's address, the model that answers locally, the model that reads the screen.
 LOCAL_KEYS = ("OLLAMA_HOST", "OMNIROUTE_LOCAL_FALLBACK", "ULTRON_VISION_MODEL")
 SETUP_HINT = (
-    "Start Ultron.cmd --setup"
+    '.\\"Start Ultron.cmd" --setup'  # unquoted, "start" is a command of its own
     if sys.platform == "win32"
     else "uv run python -m ultron.launcher --setup --no-start"  # in Ultron's folder
 )

@@ -121,27 +121,35 @@ export const readNews = (xml: string): string[] =>
     return title ? [`${title}${day ? ` (${day})` : ''}`.slice(0, 250)] : [];
   });
 
-const SKY: Record<number, string> = { 0: 'clear', 1: 'mainly clear', 2: 'partly cloudy', 3: 'overcast', 45: 'fog', 48: 'fog', 51: 'light drizzle', 53: 'drizzle', 55: 'heavy drizzle', 61: 'light rain', 63: 'rain', 65: 'heavy rain', 71: 'light snow', 73: 'snow', 75: 'heavy snow', 80: 'showers', 81: 'showers', 82: 'heavy showers', 95: 'thunderstorm', 96: 'thunderstorm with hail', 99: 'thunderstorm with hail' };
+export const SKY: Record<number, string> = { 0: 'clear', 1: 'mainly clear', 2: 'partly cloudy', 3: 'overcast', 45: 'fog', 48: 'fog', 51: 'light drizzle', 53: 'drizzle', 55: 'heavy drizzle', 61: 'light rain', 63: 'rain', 65: 'heavy rain', 71: 'light snow', 73: 'snow', 75: 'heavy snow', 80: 'showers', 81: 'showers', 82: 'heavy showers', 95: 'thunderstorm', 96: 'thunderstorm with hail', 99: 'thunderstorm with hail' };
 const CITY = 'ultron.phone.city';
 
-async function weather(place: string, signal: AbortSignal): Promise<string> {
+/** The weather in a city, or in the last one asked about. Null when there is no such place; '' when no city is known yet. */
+export async function forecast(place: string, signal: AbortSignal) {
   const city = place || localStorage.getItem(CITY) || '';
-  if (!city) return ASK_CITY;
+  if (!city) return '';
   const get = async (url: string) => (await fetch(url, { signal })).json();
   const at = (await get(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name=${encodeURIComponent(city)}`)).results?.[0];
-  if (!at) return `No place called "${city}" was found. Ask which city is meant.`;
+  if (!at) return null;
   const w = await get(
     `https://api.open-meteo.com/v1/forecast?latitude=${at.latitude}&longitude=${at.longitude}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=auto&forecast_days=3`,
   );
   localStorage.setItem(CITY, city);
-  const c = w.current, d = w.daily;
+  return { at, c: w.current, d: w.daily };
+}
+
+async function weather(place: string, signal: AbortSignal): Promise<string> {
+  const found = await forecast(place, signal);
+  if (found === '') return ASK_CITY;
+  if (!found) return `No place called "${place || localStorage.getItem(CITY)}" was found. Ask which city is meant.`;
+  const { at, c, d } = found;
   const day = (i: number) => `${SKY[d.weather_code[i]] ?? 'mixed'}, ${d.temperature_2m_min[i]} to ${d.temperature_2m_max[i]} °C, ${d.precipitation_probability_max[i]}% chance of rain`;
   return `Weather in ${[at.name, at.admin1, at.country].filter(Boolean).join(', ')}. Now: ${SKY[c.weather_code] ?? 'mixed'}, ${c.temperature_2m} °C, feels like ${c.apparent_temperature}, humidity ${c.relative_humidity_2m}%, wind ${c.wind_speed_10m} km/h. Today: ${day(0)}. Tomorrow: ${day(1)}. The day after: ${day(2)}.`;
 }
 const ASK_CITY = 'You don’t know the user’s city. Ask which city they mean.';
 
 /** The phone's own code fetches these two: web pages may not. The addresses are fixed there. */
-const lookup = async (kind: 'web' | 'news', query: string): Promise<string> => (await invoke<{ page?: string }>('plugin:ultroncommand|lookup', { kind, query })).page ?? '';
+export const lookup = async (kind: 'web' | 'news', query: string): Promise<string> => (await invoke<{ page?: string }>('plugin:ultroncommand|lookup', { kind, query })).page ?? '';
 
 async function web(query: string, signal: AbortSignal): Promise<string[]> {
   const found = readResults(await lookup('web', query).catch(() => ''));

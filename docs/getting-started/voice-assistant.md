@@ -77,7 +77,7 @@ uv run ultron init --engine ollama --no-download --no-analytics --force
 
 ## 4. Optional: configure OmniRoute free cloud routing
 
-`Start Ultron.cmd --setup` can connect a free AI key for you: it asks which AI you want and checks the key. On Linux and macOS, run `uv run python -m ultron.launcher --setup --no-start` in Ultron's folder, then restart Ultron. To do it by hand, with automatic local Ollama fallback:
+`.\"Start Ultron.cmd" --setup`, typed in a terminal in Ultron's folder, can connect a free AI key for you: it asks which AI you want and checks the key. On Linux and macOS, run `uv run python -m ultron.launcher --setup --no-start` in Ultron's folder, then restart Ultron. To do it by hand, with automatic local Ollama fallback:
 
 1. Install OmniRoute and bind it to loopback only (`127.0.0.1:20128`):
 

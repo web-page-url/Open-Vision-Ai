@@ -56,7 +56,7 @@ Tap the core to talk. **Unpair all phones** on the PC locks every phone out at o
 
 These work at once, without an AI key or internet: "open WhatsApp", "set an alarm for 7:30 am", "set a
 timer for 10 minutes", "pause", "next song", "volume 40", "turn on the flashlight", "what's my battery",
-"remind me to call Mom at 5 pm", "open Wi-Fi settings", "call 98765 43210" (you press call). "Play …" needs your music app or YouTube.
+"remind me to call Mom at 5 pm", "open Wi-Fi settings", "call 98765 43210" (you press call), "morning brief" (see below). "Play …" needs your music app or YouTube.
 Linked to your PC, the PC gets these; add "on my phone" to do them here.
 
 ## Routines
@@ -70,6 +70,15 @@ Netflix". Later, "movie time" does all three. No AI key, internet or new permiss
 - One step can open an app or a page, and it runs last: Android lets no app in the background open a second one.
 - Routines stay on the phone. Linked to your PC, they still run on the phone.
 
+## Notifications
+
+*"Read my notifications"*, *"Any messages from Ravi?"* and *"Reply to Ravi that I'm on my way"* work without an AI
+(`NoticePlugin.kt`, `frontend/src/lib/notices.ts`). Android asks you to allow it the first time you use it.
+
+- It looks only when you ask. Nothing is stored, and nothing is sent to an AI or a PC.
+- A reply goes out only after "yes" or a tap on **Send it**, through the message's own Reply button. The question expires after a minute, and saying anything else drops it.
+- Login codes are not read aloud. Bank and password apps are left out, as with Pilot.
+
 ## Without your PC
 
 The phone looks things up itself, with any AI, Gemma too: "weather in Pune", "what's in the news", "search for …",
@@ -80,6 +89,16 @@ The phone looks things up itself, with any AI, Gemma too: "weather in Pune", "wh
   Other questions go only to your AI.
 - What you asked it to remember stays on the phone and is given to your AI with each question. Passwords, codes
   and card numbers are never kept.
+
+### Morning brief
+
+"Morning brief" tells you the day, the weather, three headlines, and your battery when it is under 30 percent. It needs
+internet, but no AI key and no new permission.
+
+- Say "morning brief for Pune" once: the phone keeps that city, or the last one you asked the weather for.
+- It can be a step in a routine: "when I wake up, volume 40 and morning brief", then "good morning".
+- Linked to your PC, the PC gives its own brief, with your mail and calendar. "Morning brief on my phone" gives this one.
+- The city goes to Open-Meteo and the headlines come from Google News. Nothing goes to an AI.
 
 ## Pilot (Android 11 or newer)
 

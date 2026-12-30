@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react';
 import {
   Palette,
   Globe,
@@ -220,15 +220,28 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 function SettingRow({ label, description, children }: { label: string; description?: string; children: React.ReactNode }) {
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  // Name the row's control after the row: a lone field or switch gets the label as its
+  // name and the description as its hint; several buttons become a named group.
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !label) return;
+    const controls = el.querySelectorAll<HTMLElement>('input, select, textarea, button');
+    const target = controls.length === 1 ? controls[0] : el;
+    if (controls.length !== 1) el.setAttribute('role', 'group');
+    if (!target.hasAttribute('aria-label')) target.setAttribute('aria-labelledby', `${id}-l`);
+    if (description) target.setAttribute('aria-describedby', `${id}-d`);
+  });
   return (
     <div className="flex items-center justify-between py-3" style={{ borderBottom: '1px solid var(--color-border-subtle)' }}>
       <div className="min-w-0">
-        <div className="text-sm" style={{ color: 'var(--color-text)' }}>{label}</div>
+        <div id={`${id}-l`} className="text-sm" style={{ color: 'var(--color-text)' }}>{label}</div>
         {description && (
-          <div className="text-xs mt-0.5 break-words" style={{ color: 'var(--color-text-tertiary)' }}>{description}</div>
+          <div id={`${id}-d`} className="text-xs mt-0.5 break-words" style={{ color: 'var(--color-text-tertiary)' }}>{description}</div>
         )}
       </div>
-      <div>{children}</div>
+      <div ref={box}>{children}</div>
     </div>
   );
 }
@@ -501,11 +514,13 @@ export function SettingsPage() {
                   <button
                     key={value}
                     onClick={() => switchAvatar(value)}
+                    aria-pressed={avatar === value}
                     className="px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer"
                     style={{
                       background: avatar === value ? 'var(--color-surface)' : 'transparent',
                       color: avatar === value ? 'var(--color-text)' : 'var(--color-text-tertiary)',
-                      boxShadow: avatar === value ? 'var(--shadow-sm)' : 'none',
+                      // the surface and the track are the same colour in dark mode: a hairline marks it
+                      boxShadow: avatar === value ? 'var(--shadow-sm), inset 0 0 0 1px var(--color-border)' : 'none',
                     }}
                   >
                     {label}
@@ -524,11 +539,12 @@ export function SettingsPage() {
                         updateSettings(syncThemeModeChange(opt.value, settings.themePreset));
                         showSaved();
                       }}
+                      aria-pressed={isActive}
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer"
                       style={{
                         background: isActive ? 'var(--color-surface)' : 'transparent',
                         color: isActive ? 'var(--color-text)' : 'var(--color-text-tertiary)',
-                        boxShadow: isActive ? 'var(--shadow-sm)' : 'none',
+                        boxShadow: isActive ? 'var(--shadow-sm), inset 0 0 0 1px var(--color-border)' : 'none',
                       }}
                     >
                       <opt.icon size={14} />
@@ -678,7 +694,8 @@ export function SettingsPage() {
             <SettingRow label="" description={srcMsg}>
               <button onClick={saveSource}
                 className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
-                style={{ background: 'var(--color-accent, var(--color-bg-tertiary))', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}>
+                // dark text on the accent: 5.4:1 on the light cyan, 11:1 on the dark one (light text failed both ways)
+                style={{ background: 'var(--color-accent, var(--color-bg-tertiary))', color: '#09090b', border: '1px solid var(--color-border)' }}>
                 Save inference source
               </button>
             </SettingRow>
@@ -857,6 +874,8 @@ export function SettingsPage() {
             <SettingRow label="Speech-to-Text" description="Enable microphone input for voice dictation">
               <button
                 onClick={() => { updateSettings({ speechEnabled: !settings.speechEnabled }); showSaved(); }}
+                role="switch"
+                aria-checked={!!settings.speechEnabled}
                 className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
                 style={{
                   background: settings.speechEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
@@ -874,6 +893,8 @@ export function SettingsPage() {
             <SettingRow label="Text-to-Speech" description="Show a read-aloud button on assistant replies">
               <button
                 onClick={() => { updateSettings({ voiceOutputEnabled: !settings.voiceOutputEnabled }); showSaved(); }}
+                role="switch"
+                aria-checked={!!settings.voiceOutputEnabled}
                 className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
                 style={{
                   background: settings.voiceOutputEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
@@ -892,6 +913,8 @@ export function SettingsPage() {
               <button
                 onClick={() => { updateSettings({ voiceAutoplay: !settings.voiceAutoplay }); showSaved(); }}
                 disabled={!settings.voiceOutputEnabled}
+                role="switch"
+                aria-checked={!!(settings.voiceAutoplay && settings.voiceOutputEnabled)}
                 className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
                 style={{
                   background: settings.voiceAutoplay && settings.voiceOutputEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',

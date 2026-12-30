@@ -137,8 +137,12 @@ def load_env() -> None:
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
-                if v.strip():
-                    os.environ[k.strip()] = v.strip()
+                v = v.strip()
+                # quoted values lose their quotes, as in serve._load_cloud_env()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+                    v = v[1:-1]
+                if v:
+                    os.environ[k.strip()] = v
     except OSError:
         log.warning("No key file at %s", KEYS)
 
@@ -1206,17 +1210,17 @@ def _launch_app_window(path: str, thread_name: str) -> None:
     threading.Thread(target=go, daemon=True, name=thread_name).start()
 
 
-def open_hud() -> None:
+def open_hud() -> threading.Thread | None:
     """Open the HUD in its own app window (no tabs, no address bar) once the web server
     is up, or bring the one already open to the front."""
     if _focus_hud():
-        return
+        return None
     # shortcut: Linux can't raise the open HUD (Wayland forbids it), so it just stays put.
     if _HUD_PROC and _HUD_PROC[0].poll() is None:
-        return
+        return None
     guard = _acquire_hud_launch_guard()
     if guard is None:
-        return
+        return None
 
     def go():
         try:
@@ -1251,10 +1255,12 @@ def open_hud() -> None:
             _release_hud_launch_guard(guard)
 
     try:
-        threading.Thread(target=go, daemon=True, name="ultron-open-hud").start()
+        worker = threading.Thread(target=go, daemon=True, name="ultron-open-hud")
+        worker.start()
     except BaseException:
         _release_hud_launch_guard(guard)
         raise
+    return worker
 
 
 def open_daypilot() -> None:
@@ -2231,8 +2237,11 @@ def main() -> None:
     # One copy only (a second one would answer every question twice).
     if already_running():
         if "--open" in sys.argv:  # already running: the shortcut just opens the window
-            open_hud()
-            time.sleep(3)
+            load_env()
+            worker = open_hud()
+            if worker is not None:
+                # Keep the shortcut process alive while its daemon opens the HUD.
+                worker.join(timeout=15)
         return
     try:  # draw the orb at real pixels (sharp) instead of letting Windows stretch it
         ctypes.windll.shcore.SetProcessDpiAwareness(2)

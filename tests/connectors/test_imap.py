@@ -579,3 +579,27 @@ def test_sync_reads_the_body_in_the_charset_of_the_mail(
         docs = list(conn.sync())
 
     assert [doc.content.strip() for doc in docs] == [text]
+
+
+@pytest.mark.parametrize("subtype", ["html", "plain"])
+@pytest.mark.parametrize("disposition", ["attachment", "inline"])
+def test_sync_reads_the_message_and_not_a_text_attachment(
+    subtype: str, disposition: str
+) -> None:
+    from email.message import EmailMessage  # noqa: PLC0415
+
+    message = EmailMessage()
+    message["Subject"] = "Log"
+    message["Message-ID"] = "<log@test.com>"
+    message.set_content("See the log.", subtype=subtype)
+    message.add_attachment("log line", filename="server.log", disposition=disposition)
+    # Some programs put the attachment before the text.
+    parts = message.get_payload()
+    message.set_payload(parts[::-1])
+
+    client = _sync_client(message.as_bytes())
+    connector = IMAPConnector("user@example.org", "password")
+    with patch.object(connector, "_make_imap_client", return_value=client):
+        docs = list(connector.sync())
+
+    assert [doc.content.strip() for doc in docs] == ["See the log."]

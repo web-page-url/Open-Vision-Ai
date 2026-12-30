@@ -45,6 +45,6 @@ export function backoff(r: Refusal | null): number {
  *  only thing we know for certain is which door to knock on next. */
 export const BANNER = {
   title: 'Ultron’s server isn’t answering.',
-  hint: 'Check the tray icon, or run',
-  command: 'ultron doctor',
+  hint: 'Check the tray icon, or run this in Ultron’s folder:',
+  command: 'uv run ultron doctor',
 };

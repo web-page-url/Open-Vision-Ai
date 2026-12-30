@@ -13,6 +13,7 @@ All network calls are isolated in module-level functions
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, List, Optional
 from urllib.parse import urlencode
@@ -263,6 +264,34 @@ def _build_user_map(members: List[Dict[str, Any]]) -> Dict[str, Dict[str, str]]:
             "email": profile.get("email", ""),
         }
     return user_map
+
+
+def _plain_text(
+    text: str, user_map: Dict[str, Dict[str, str]], channel_names: Dict[str, str]
+) -> str:
+    """Turn Slack's message markup into the text people see.
+
+    The API sends ``<@U123>`` for a mention, ``<#C123|name>`` for a channel,
+    ``<url|label>`` for a link and ``&amp;``, ``&lt;`` and ``&gt;`` for ``&``,
+    ``<`` and ``>``. A search for a person's name can't find the first form.
+    """
+
+    def replace(match: re.Match[str]) -> str:
+        target, _, label = match[1].partition("|")
+        kind, value = target[0], target[1:]
+        if kind == "@":
+            return f"@{user_map.get(value, {}).get('name') or label or value}"
+        if kind == "#":
+            return f"#{label or channel_names.get(value) or value}"
+        if kind == "!":
+            # <!here>, or a group or date with its text as the label
+            return label or f"@{value}"
+        if not label or target.endswith(label):
+            return target.removeprefix("mailto:")
+        return f"{label} ({target})"
+
+    text = re.sub(r"<([^<>]+)>", replace, text)
+    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
 def _iter_thread_replies(
@@ -557,6 +586,10 @@ class SlackConnector(BaseConnector):
             counts["mpim"],
         )
 
+        channel_names = {
+            c["id"]: c["name"] for c in all_channels if c.get("id") and c.get("name")
+        }
+
         # Step 3: fetch history per channel and yield Documents.
         synced = 0
         for channel in all_channels:
@@ -628,7 +661,7 @@ class SlackConnector(BaseConnector):
 
                     ts: str = msg.get("ts", "")
                     user_id: str = msg.get("user", "")
-                    text: str = msg.get("text", "")
+                    text = _plain_text(msg.get("text") or "", user_map, channel_names)
                     thread_ts: Optional[str] = msg.get("thread_ts")
 
                     user_info = user_map.get(user_id, {})

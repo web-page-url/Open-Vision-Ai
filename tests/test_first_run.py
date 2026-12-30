@@ -591,11 +591,12 @@ def test_setup_answers_are_saved(home, monkeypatch):
 @pytest.mark.parametrize(
     ("platform", "hint"),
     [
-        ("win32", "Start Ultron.cmd --setup"),
+        ("win32", '.\\"Start Ultron.cmd" --setup'),
         ("linux", "uv run python -m ultron.launcher --setup --no-start"),
     ],
 )
 def test_setup_hint_fits_the_system(monkeypatch, platform, hint):
-    # Linux users were told to run a Windows file (#384).
+    # Linux users were told to run a Windows file (#384). Windows needs the quotes:
+    # "start" is a command of its own in cmd and PowerShell (#364).
     monkeypatch.setattr(sys, "platform", platform)
     assert runpy.run_path(first_run.__file__)["SETUP_HINT"] == hint

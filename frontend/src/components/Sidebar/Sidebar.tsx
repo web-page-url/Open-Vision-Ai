@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useLocation } from 'react-router';
+import { useNavigate, useLocation, NavLink } from 'react-router';
 import {
   MessageSquare,
   Plus,
@@ -72,6 +72,7 @@ export function Sidebar() {
       {!sidebarOpen && (
         <button
           onClick={toggleSidebar}
+          aria-label="Open sidebar"
           className="fixed top-3 left-3 z-30 p-2 rounded-lg transition-colors cursor-pointer"
           style={{ color: 'var(--color-text-secondary)', background: 'var(--color-bg-secondary)' }}
           onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
@@ -82,10 +83,14 @@ export function Sidebar() {
       )}
 
       <aside
+        // Slides with transform: no relayout every frame. On wide screens it gives its
+        // 260 px back to the page in one step.
+        aria-label="Sidebar"
+        inert={!sidebarOpen}
         className={`
-          flex flex-col h-full shrink-0 transition-all duration-200 ease-in-out overflow-hidden
-          fixed md:relative z-30
-          ${sidebarOpen ? 'w-[260px]' : 'w-0'}
+          flex flex-col h-full shrink-0 overflow-hidden w-[260px]
+          fixed md:relative z-30 transition-transform duration-200 ease-in-out motion-reduce:transition-none
+          ${sidebarOpen ? 'translate-x-0' : '-translate-x-full md:-ml-[260px]'}
         `}
         style={{
           background: 'var(--color-sidebar)',
@@ -99,6 +104,8 @@ export function Sidebar() {
           <div className="flex items-center justify-between px-3 pt-3 pb-2">
             <button
               onClick={toggleSidebar}
+              aria-label="Close sidebar"
+              title="Close sidebar"
               className="p-2 rounded-lg transition-colors cursor-pointer"
               style={{ color: 'var(--color-text-secondary)' }}
               onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
@@ -114,6 +121,7 @@ export function Sidebar() {
                 onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
                 onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
                 title={`Theme: ${settings.theme} (click for ${nextTheme})`}
+                aria-label={`Theme: ${settings.theme}. Switch to ${nextTheme}`}
               >
                 <ThemeIcon size={16} />
               </button>
@@ -124,6 +132,7 @@ export function Sidebar() {
                 onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
                 onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
                 title="New chat"
+                aria-label="New chat"
               >
                 <Plus size={18} />
               </button>
@@ -165,9 +174,9 @@ export function Sidebar() {
             {!modelLoading && (
               <kbd
                 className="text-[10px] px-1.5 py-0.5 rounded font-mono"
-                style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-tertiary)' }}
+                style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-secondary)' }}
               >
-                ⌘K
+                {/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}
               </kbd>
             )}
           </button>
@@ -178,9 +187,11 @@ export function Sidebar() {
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm"
               style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}
             >
-              <Search size={14} style={{ color: 'var(--color-text-tertiary)' }} />
+              <Search size={14} style={{ color: 'var(--color-text-tertiary)' }} aria-hidden />
+              <label htmlFor="sidebar-search" className="sr-only">Search chats</label>
               <input
-                type="text"
+                id="sidebar-search"
+                type="search"
                 placeholder="Search chats..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -200,9 +211,11 @@ export function Sidebar() {
             {navItems.map((item) => {
               const isActive = location.pathname === item.path;
               return (
-                <button
+                // A real link: Ctrl/middle-click opens a new tab, and aria-current comes with it.
+                <NavLink
                   key={item.path}
-                  onClick={() => navigate(item.path)}
+                  to={item.path}
+                  end
                   className="relative flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors w-full text-left cursor-pointer"
                   style={{
                     background: isActive ? 'var(--color-accent-subtle)' : 'transparent',
@@ -226,9 +239,9 @@ export function Sidebar() {
                       }}
                     />
                   )}
-                  <item.icon size={16} style={isActive ? { color: 'var(--color-accent)' } : undefined} />
+                  <item.icon size={16} aria-hidden style={isActive ? { color: 'var(--color-accent)' } : undefined} />
                   {item.label}
-                </button>
+                </NavLink>
               );
             })}
           </nav>

@@ -202,6 +202,46 @@ def test_sync_yields_documents(
     assert mock_history.call_count == 2
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("<@U002> can you review?", "@Bob can you review?"),
+        ("<@U999|carol> and <@U998>", "@carol and @U998"),
+        ("see <#C002> or <#C777|random>", "see #engineering or #random"),
+        ("<!here> <!subteam^S01|@design>", "@here @design"),
+        ("<https://co.com/a?b=1&amp;c=2>", "https://co.com/a?b=1&c=2"),
+        ("<https://co.com/doc|the plan>", "the plan (https://co.com/doc)"),
+        ("<http://co.com|co.com> <mailto:a@co.com|a@co.com>", "http://co.com a@co.com"),
+        ("R&amp;D: 1 &lt; 2 &gt; 0, &amp;lt;", "R&D: 1 < 2 > 0, &lt;"),
+    ],
+)
+@patch("ultron.connectors.slack_connector._slack_api_auth_test")
+@patch("ultron.connectors.slack_connector._slack_api_conversations_list")
+@patch("ultron.connectors.slack_connector._slack_api_conversations_history")
+@patch("ultron.connectors.slack_connector._slack_api_users_list")
+def test_sync_turns_markup_into_readable_text(
+    mock_users, mock_history, mock_channels, mock_auth, connector, text, expected
+) -> None:
+    """Mentions, channels, links and escapes read as they do in Slack."""
+    Path(connector._credentials_path).write_text(
+        json.dumps({"token": "xoxp-fake-user-token"}), encoding="utf-8"
+    )
+    mock_auth.return_value = _AUTH_TEST_RESPONSE
+    mock_users.return_value = {
+        "ok": True,
+        "members": [{"id": "U002", "real_name": "Bob", "profile": {}}],
+    }
+    mock_channels.return_value = _CHANNELS_RESPONSE
+    mock_history.return_value = {
+        "ok": True,
+        "messages": [{"ts": "1710500000.000100", "user": "U001", "text": text}],
+    }
+
+    docs = list(connector.sync())
+
+    assert {doc.content for doc in docs} == {expected}
+
+
 # ---------------------------------------------------------------------------
 # Test — replies in threads are synced; conversations.history leaves them out
 # ---------------------------------------------------------------------------

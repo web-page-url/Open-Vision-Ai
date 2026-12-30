@@ -93,14 +93,21 @@ def _decode_payload(part: email_lib.message.Message, payload: bytes) -> str:
 def _extract_text_body(msg: email_lib.message.Message) -> str:
     """Extract plain-text body from an email Message object."""
     if msg.is_multipart():
-        for part in msg.walk():
+        # A text file that is attached isn't what the sender wrote.
+        parts = [
+            part
+            for part in msg.walk()
+            if part.get_content_disposition() != "attachment"
+            and not part.get_filename()
+        ]
+        for part in parts:
             ct = part.get_content_type()
             if ct == "text/plain":
                 payload = part.get_payload(decode=True)
                 if payload:
                     return _decode_payload(part, payload)
         # Fallback: try text/html
-        for part in msg.walk():
+        for part in parts:
             if part.get_content_type() == "text/html":
                 payload = part.get_payload(decode=True)
                 if payload:

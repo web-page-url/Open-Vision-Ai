@@ -47,7 +47,7 @@ export class ErrorBoundary extends Component<Props, State> {
                   error: `${this.state.error.name}: ${this.state.error.message}${
                     this.state.error.stack ? `\n${this.state.error.stack}` : ''
                   }`,
-                  steps: ['Reload the window (Try again)', 'ultron doctor'],
+                  steps: ['Reload the window (Try again)', 'uv run ultron doctor'],
                 }}
               />
             ) : (

@@ -6,6 +6,43 @@ export type Notes = { version: string; items: [title: string, text: string][] };
 
 export const NOTES: Notes[] = [
   {
+    version: '1.0.12',
+    items: [
+      ['Saved chats', 'Open the chat at the top right to start a new one, switch, rename or delete. Each chat remembers only itself.'],
+      ['Better alarms', '“Wake me at 5.30 pm” works, and the time stays right when the clocks change.'],
+    ],
+  },
+  {
+    version: '1.0.11',
+    items: [
+      ['Speak Italian', 'Choose Italiano in Settings, Voice and language, and Ultron listens and answers in Italian. Say “yes” and “no” in English for now.'],
+      ['A new icon', 'Look for the red orb on your home screen.'],
+    ],
+  },
+  {
+    version: '1.0.10',
+    items: [
+      ['AI keys on older phones', 'Adding an AI key now also works on phones with an older Android System WebView.'],
+    ],
+  },
+  {
+    version: '1.0.9',
+    items: [
+      ['Morning brief', 'Say “morning brief for” and your city once. Ultron tells you the day, the weather and the news, without an AI key.'],
+      ['In a routine', 'Say “when I wake up, volume 40 and morning brief”. After that, “good morning” does both.'],
+    ],
+  },
+  {
+    version: '1.0.8',
+    items: [
+      ['Speak Spanish', 'Choose Español in Settings, Voice and language, and Ultron listens and answers in Spanish. Say “yes” and “no” in English for now.'],
+      ['Opening and holiday hours', 'Ask when a shop or place is open. Ultron looks it up on the web.'],
+      ['Gemma download', 'When the download is waiting for Wi-Fi, Ultron says so.'],
+      ['Pilot', 'Ultron notices by itself that you switched Pilot on in Android.'],
+      ['Clearer errors', 'When an AI provider doesn’t answer, Ultron says why.'],
+    ],
+  },
+  {
     version: '1.0.7',
     items: [
       ['Routines', 'One phrase does several things. Say “When I say movie time, volume 40 and open Netflix”. Then just say “Movie time”.'],
