@@ -13,6 +13,7 @@ import {
 import { toast } from 'sonner';
 import { daypilotApi, type InsightsPayload } from '../../lib/daypilotApi';
 import { WeeklyScorecardCard } from './WeeklyScorecardCard';
+import { ScheduledWeekChart } from './weekbook/ScheduledWeekChart';
 
 export function InsightsPanel() {
   const navigate = useNavigate();
@@ -94,6 +95,7 @@ export function InsightsPanel() {
 
   return (
     <div className="space-y-4">
+      <ScheduledWeekChart />
       <WeeklyScorecardCard />
 
       <div className="flex flex-wrap items-center justify-between gap-2">

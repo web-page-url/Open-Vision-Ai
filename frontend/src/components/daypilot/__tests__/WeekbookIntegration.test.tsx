@@ -6,6 +6,10 @@ import { MoodCheckinCard } from '../weekbook/MoodCheckinCard';
 import { HabitGardenCard } from '../weekbook/HabitGardenCard';
 import { VisionBoard, coverSrcForGoal } from '../weekbook/VisionBoard';
 import { VoiceSetupWizard } from '../weekbook/VoiceSetupWizard';
+import {
+  ScheduledWeekChartView,
+  formatMinutesCompact,
+} from '../weekbook/ScheduledWeekChart';
 
 describe('Plan 23 Weekbook integration widgets SSR', () => {
   it('renders ClockDialWidget with next and later labels', () => {
@@ -99,5 +103,42 @@ describe('Plan 23 Weekbook integration widgets SSR', () => {
     );
     expect(wHtml).toContain('Set up by voice');
     expect(wHtml).toContain('Question 1 of 6');
+  });
+
+  it('renders ScheduledWeekChartView with weekly area breakdown', () => {
+    expect(formatMinutesCompact(150)).toBe('2h 30m');
+    const html = renderToStaticMarkup(
+      <ScheduledWeekChartView
+        days={[
+          {
+            local_date: '2026-12-28',
+            blocks: [
+              {
+                id: 'b1',
+                local_date: '2026-12-28',
+                start_min: 9 * 60,
+                end_min: 11 * 60,
+                category: 'youtube',
+                title: 'Edit AI Short',
+                protected: false,
+                task_id: null,
+                commitment_id: null,
+                is_demo: false,
+              },
+            ],
+            tasks: [],
+            commitments: [],
+            video_deadlines: [],
+            milestones: [],
+            free_slots: [],
+            stats: { blocks_count: 1, tasks_total: 0, tasks_done: 0, commitments_pending: 0 },
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain('Scheduled this week');
+    expect(html).toContain('Time by area');
+    expect(html).toContain('YouTube &amp; Creative');
+    expect(html).toContain('2h');
   });
 });

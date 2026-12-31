@@ -39,6 +39,7 @@ import { useScreenContextStore } from '../lib/screenContextStore';
 import { useAppStore } from '../lib/store';
 import { isWeekbookTheme } from '../lib/themes';
 import { ClockDialWidget } from '../components/daypilot/weekbook/ClockDialWidget';
+import { MorningBriefCard } from '../components/daypilot/weekbook/MorningBriefCard';
 import { VoiceSetupWizard } from '../components/daypilot/weekbook/VoiceSetupWizard';
 
 type TabKey = 'today' | 'calendar' | 'youtube' | 'goals' | 'insights' | 'settings';
@@ -588,6 +589,13 @@ export function DayPilotPage() {
             onModeChanged={() => void loadToday()}
             onPlanApplied={() => void loadToday()}
           />
+
+          {activeTab === 'today' && (
+            <MorningBriefCard
+              refreshKey={`${selectedDate}:${todayData.tasks.length}:${todayData.blocks.length}`}
+              onFocusStarted={() => void loadToday()}
+            />
+          )}
         </div>
       )}
 
