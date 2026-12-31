@@ -1017,6 +1017,7 @@ export function UltronPage() {
   // Phone: the humanoid takes a while to load, so the orb stays until it can be seen, and it stays
   // loaded behind the orb after that. The camera view has no look of its own.
   const [headReady, setHeadReady] = useState(false);
+  const [headLoaded, setHeadLoaded] = useState(false);
   const [orbRun, setOrbRun] = useState(0); // counts new starts after the graphics were lost
   const headKept = useRef(false);
   headKept.current = look === 'humanoid' || (onPhone() && headKept.current);
@@ -1033,8 +1034,9 @@ export function UltronPage() {
   // It runs from the other local host name, so the browser gives it its own process: its heavy start-up
   // and rendering never stall this window.
   const humanoidRef = useRef<HTMLIFrameElement>(null);
-  // Phone: same origin is fine (the sandbox already gives the frame an opaque origin).
-  const humanoidOrigin = onPhone() ? '' : `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
+  // Same-origin relative path: sandbox="allow-scripts" already gives the frame an opaque origin,
+  // and avoids Windows localhost(::1) vs 127.0.0.1 mismatches and empty-port Tauri URLs.
+  const humanoidOrigin = '';
   const pushSentinelPalette = useCallback(() => {
     const p = personaRef.current;
     const isFemale =
@@ -2632,10 +2634,11 @@ export function UltronPage() {
             tabIndex={-1}
             // its own opaque origin: code it loads from the CDN can never call Ultron's API
             sandbox="allow-scripts"
-            // Android shows a blank white page until it has loaded
-            style={{ visibility: 'hidden' }}
-            onLoad={(e) => {
-              e.currentTarget.style.visibility = 'visible';
+            // Android shows a blank white page until it has loaded; driven by React state so
+            // subsequent re-renders never reset visibility back to hidden.
+            style={headLoaded ? undefined : { visibility: 'hidden' }}
+            onLoad={() => {
+              setHeadLoaded(true);
               pushSentinelPalette();
             }}
           />
