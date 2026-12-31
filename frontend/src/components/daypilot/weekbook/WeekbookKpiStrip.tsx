@@ -108,7 +108,7 @@ export function WeekbookKpiStrip({ data, selectedDate, onRefresh }: WeekbookKpiS
       />
 
       {/* 3. Sleep */}
-      <SleepKpiCard sleep={data.sleep} selectedDate={selectedDate} />
+      <SleepKpiCard sleep={data.sleep} selectedDate={selectedDate} onUpdated={onRefresh} />
 
       {/* 4. Focus Timer */}
       <FocusKpiCard

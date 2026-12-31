@@ -12,9 +12,10 @@ import {
 } from '../weekbook/ScheduledWeekChart';
 import { WeeklyAgendaView } from '../weekbook/WeeklyAgendaView';
 import { GentleNudgeBannerView } from '../weekbook/GentleNudgeBanner';
-import { SleepKpiCard } from '../weekbook/SleepKpiCard';
+import { SleepKpiCard, formatSleepMin } from '../weekbook/SleepKpiCard';
 import { FocusKpiCard } from '../weekbook/FocusKpiCard';
 import { ScheduledWeekSparkline } from '../weekbook/WeekbookOverviewBento';
+import { SanctuaryVoiceDrawer } from '../weekbook/SanctuaryVoiceDrawer';
 
 describe('Plan 23 Weekbook integration widgets SSR', () => {
   it('renders ClockDialWidget with next and later labels', () => {
@@ -288,5 +289,23 @@ describe('Plan 23 Weekbook integration widgets SSR', () => {
     );
     expect(sparkHtml).toContain('Scheduled this week');
     expect(sparkHtml).toContain('2h 30m');
+  });
+
+  it('renders SanctuaryVoiceDrawer and formatSleepMin cleanly', () => {
+    expect(formatSleepMin(450)).toBe('7h 30m');
+    expect(formatSleepMin(480)).toBe('8h');
+
+    const html = renderToStaticMarkup(
+      <SanctuaryVoiceDrawer
+        open
+        localDate="2026-12-31"
+        onClose={vi.fn()}
+        onApplied={vi.fn()}
+        onOpenFullHud={vi.fn()}
+      />,
+    );
+    expect(html).toContain('Talk through your week');
+    expect(html).toContain('Log 1 glass of water');
+    expect(html).toContain('Full Voice HUD');
   });
 });

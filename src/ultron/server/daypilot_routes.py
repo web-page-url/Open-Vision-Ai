@@ -779,6 +779,35 @@ def upsert_energy(req: EnergyLog, request: Request) -> dict[str, Any]:
     return {"energy": get_daypilot_repo().upsert_energy_log(req).model_dump()}
 
 
+@daypilot_router.get("/sleep/week")
+def get_sleep_week(
+    request: Request,
+    date_str: str | None = Query(default=None, alias="date"),
+) -> dict[str, Any]:
+    check_ultron_request(request)
+    repo = get_daypilot_repo()
+    settings = repo.get_settings()
+    ref_iso = date_str or local_today_str(settings.timezone)
+    try:
+        ref_day = date.fromisoformat(ref_iso)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid date format") from exc
+    mon = ref_day - timedelta(days=ref_day.weekday())
+    dates = [(mon + timedelta(days=i)).isoformat() for i in range(7)]
+    date_set = set(dates)
+    logs: dict[str, int] = {}
+    for entry in repo.list_energy_logs():
+        if entry.local_date in date_set and entry.sleep_min_actual is not None:
+            logs[entry.local_date] = int(entry.sleep_min_actual)
+    return {
+        "week_start": dates[0],
+        "week_end": dates[-1],
+        "dates": dates,
+        "logs": logs,
+        "target_min": settings.sleep_target_min,
+    }
+
+
 @daypilot_router.post("/checkins")
 def upsert_checkin(req: DailyCheckin, request: Request) -> dict[str, Any]:
     check_ultron_request(request, json_body=True)

@@ -118,3 +118,29 @@ def test_voice_fast_path_hydration_and_mood(
 
     r2 = ultron_brain._instant("voice", "I'm feeling great today")
     assert r2 == "Checked in as great today."
+
+
+def test_sleep_week_route_persists_and_returns_logs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    repo = SQLiteDayPilotRepo(tmp_path / "daypilot.db")
+    monkeypatch.setattr(daypilot_routes, "get_daypilot_repo", lambda: repo)
+
+    app = FastAPI()
+    app.include_router(daypilot_routes.daypilot_router)
+    client = TestClient(app)
+    headers = {"host": "127.0.0.1:8000", "content-type": "application/json"}
+
+    r_post = client.post(
+        "/v1/daypilot/energy",
+        json={"local_date": "2026-12-31", "sleep_min_actual": 450},
+        headers=headers,
+    )
+    assert r_post.status_code == 200
+    assert r_post.json()["energy"]["sleep_min_actual"] == 450
+
+    r_wk = client.get("/v1/daypilot/sleep/week?date=2026-12-31", headers=headers)
+    assert r_wk.status_code == 200
+    body = r_wk.json()
+    assert len(body["dates"]) == 7
+    assert body["logs"]["2026-12-31"] == 450

@@ -613,6 +613,15 @@ export const daypilotApi = {
   upsertEnergy: (body: EnergyLog) =>
     dpFetch<{ energy: EnergyLog }>('/energy', { method: 'POST', body: JSON.stringify(body) }),
 
+  getSleepWeek: (date?: string) =>
+    dpFetch<{
+      week_start: string;
+      week_end: string;
+      dates: string[];
+      logs: Record<string, number>;
+      target_min: number;
+    }>(date ? `/sleep/week?date=${encodeURIComponent(date)}` : '/sleep/week'),
+
   getYoutube: () => dpFetch<{ channels: Channel[]; projects: VideoProject[] }>('/youtube'),
 
   createVideo: (body: {

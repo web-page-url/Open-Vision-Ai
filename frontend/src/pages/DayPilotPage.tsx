@@ -42,6 +42,7 @@ import { GentleNudgeBanner } from '../components/daypilot/weekbook/GentleNudgeBa
 import { WeekbookHeroShell } from '../components/daypilot/weekbook/WeekbookHeroShell';
 import { WeekbookKpiStrip } from '../components/daypilot/weekbook/WeekbookKpiStrip';
 import { WeekbookOverviewBento } from '../components/daypilot/weekbook/WeekbookOverviewBento';
+import { SanctuaryVoiceDrawer } from '../components/daypilot/weekbook/SanctuaryVoiceDrawer';
 
 const CalendarView = lazy(() =>
   import('../components/daypilot/CalendarView').then((m) => ({ default: m.CalendarView })),
@@ -132,6 +133,7 @@ export function DayPilotPage() {
   const [captureOpen, setCaptureOpen] = useState(false);
   const [debriefOpen, setDebriefOpen] = useState(false);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
+  const [voiceDrawerOpen, setVoiceDrawerOpen] = useState(false);
   const [aiExternalPrompt, setAiExternalPrompt] = useState<string | null>(null);
   const [startingFocus, setStartingFocus] = useState(false);
   const [classicMode, setClassicMode] = useState(false);
@@ -409,7 +411,7 @@ export function DayPilotPage() {
           isSunrise={isSunrise}
           onToggleAuroraSunrise={handleToggleAuroraSunrise}
           onToggleClassicMode={() => setClassicMode(true)}
-          onOpenVoice={() => navigate('/ultron')}
+          onOpenVoice={() => setVoiceDrawerOpen((v) => !v)}
           onOpenVoiceSetup={() => setVoiceSetupOpen(true)}
           onOpenQuickCapture={() => setCaptureOpen(true)}
           onOpenDebrief={() => setDebriefOpen(true)}
@@ -841,6 +843,16 @@ export function DayPilotPage() {
           />
         </Suspense>
       )}
+      <SanctuaryVoiceDrawer
+        open={voiceDrawerOpen}
+        localDate={selectedDate}
+        onClose={() => setVoiceDrawerOpen(false)}
+        onApplied={() => void loadToday()}
+        onOpenFullHud={() => {
+          setVoiceDrawerOpen(false);
+          navigate('/ultron');
+        }}
+      />
       </div>
     </div>
   );
