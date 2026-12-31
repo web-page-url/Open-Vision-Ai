@@ -17,14 +17,26 @@ import { daypilotApi, type Task, type TimeBlock } from '../../../lib/daypilotApi
 import { ThemeSwitcher } from '../../ThemeSwitcher';
 import { ClockDialWidget } from './ClockDialWidget';
 
-export type SanctuaryTabKey = 'today' | 'calendar' | 'goals' | 'youtube' | 'insights' | 'settings';
+export type SanctuaryTabKey =
+  | 'today'
+  | 'calendar'
+  | 'journal'
+  | 'vision'
+  | 'goals'
+  | 'routines'
+  | 'insights'
+  | 'youtube'
+  | 'settings';
 
 const NAV_ITEMS: Array<{ key: SanctuaryTabKey; path: string; label: string }> = [
   { key: 'today', path: '/daypilot', label: 'Overview' },
   { key: 'calendar', path: '/daypilot/calendar', label: 'Week' },
-  { key: 'goals', path: '/daypilot/goals', label: 'Vision' },
-  { key: 'youtube', path: '/daypilot/youtube', label: 'YouTube' },
+  { key: 'journal', path: '/daypilot/journal', label: 'Journal' },
+  { key: 'vision', path: '/daypilot/vision', label: 'Vision' },
+  { key: 'goals', path: '/daypilot/goals', label: '2027 Goals' },
+  { key: 'routines', path: '/daypilot/routines', label: 'Goals & routines' },
   { key: 'insights', path: '/daypilot/insights', label: 'Insights' },
+  { key: 'youtube', path: '/daypilot/youtube', label: 'YouTube' },
   { key: 'settings', path: '/daypilot/settings', label: 'Settings' },
 ];
 

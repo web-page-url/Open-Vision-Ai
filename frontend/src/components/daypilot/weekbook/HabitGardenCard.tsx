@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Plus } from 'lucide-react';
+import { Check, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { daypilotApi, type Habit, type HabitLog } from '../../../lib/daypilotApi';
 
@@ -94,6 +94,19 @@ export function HabitGardenCard({
     }
   };
 
+  const handleDeleteHabit = async (habit: Habit) => {
+    setBusyId(habit.id);
+    try {
+      await daypilotApi.deleteHabit(habit.id);
+      toast.success(`Removed "${habit.title}"`);
+      onChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not delete habit');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleAddHabit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
@@ -142,42 +155,61 @@ export function HabitGardenCard({
         </p>
       ) : (
         <div className="mt-2.5 grid grid-cols-3 gap-2">
-          {habits.slice(0, 6).map((h, idx) => {
+          {habits.map((h, idx) => {
             const blooming = doneSet.has(h.id);
             const color = PETAL_COLORS[idx % PETAL_COLORS.length];
             return (
-              <button
-                key={h.id}
-                type="button"
-                disabled={busyId === h.id}
-                aria-pressed={blooming}
-                aria-label={`${h.title}: ${blooming ? 'done' : 'not done'}`}
-                onClick={() => void toggleHabit(h)}
-                className="flex flex-col items-center rounded-2xl px-1.5 py-2 transition cursor-pointer"
-                style={{
-                  border: `1px solid ${blooming ? 'var(--color-border)' : 'transparent'}`,
-                  background: blooming ? 'var(--color-accent-subtle)' : 'transparent',
-                  opacity: blooming ? 1 : 0.72,
-                }}
-              >
-                <Flower color={color} blooming={blooming} />
-                <span
-                  className="mt-1 flex items-center gap-1 text-[11px] font-medium text-center leading-tight"
-                  style={{ color: 'var(--color-text)' }}
+              <div key={h.id} className="group relative">
+                <button
+                  type="button"
+                  disabled={busyId === h.id}
+                  aria-pressed={blooming}
+                  aria-label={`${h.title}: ${blooming ? 'done' : 'not done'}`}
+                  onClick={() => void toggleHabit(h)}
+                  className="flex w-full flex-col items-center rounded-2xl px-1.5 py-2 transition cursor-pointer"
+                  style={{
+                    border: `1px solid ${blooming ? 'var(--color-border)' : 'transparent'}`,
+                    background: blooming ? 'var(--color-accent-subtle)' : 'transparent',
+                    opacity: blooming ? 1 : 0.72,
+                  }}
                 >
-                  <span className="truncate max-w-[78px]">{h.title}</span>
+                  <Flower color={color} blooming={blooming} />
                   <span
-                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full"
-                    style={{
-                      background: blooming ? 'var(--color-accent)' : 'transparent',
-                      color: blooming ? 'var(--color-on-accent)' : 'transparent',
-                      border: blooming ? 'none' : '1px solid var(--color-border)',
-                    }}
+                    className="mt-1 flex items-center gap-1 text-[11px] font-medium text-center leading-tight"
+                    style={{ color: 'var(--color-text)' }}
                   >
-                    <Check size={9} strokeWidth={3.5} />
+                    <span className="truncate max-w-[78px]">{h.title}</span>
+                    <span
+                      className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full"
+                      style={{
+                        background: blooming ? 'var(--color-accent)' : 'transparent',
+                        color: blooming ? 'var(--color-on-accent)' : 'transparent',
+                        border: blooming ? 'none' : '1px solid var(--color-border)',
+                      }}
+                    >
+                      <Check size={9} strokeWidth={3.5} />
+                    </span>
                   </span>
-                </span>
-              </button>
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId === h.id}
+                  aria-label={`Delete ${h.title}`}
+                  title={`Delete ${h.title}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleDeleteHabit(h);
+                  }}
+                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
+                  style={{
+                    background: 'color-mix(in srgb, var(--color-bg) 82%, transparent)',
+                    border: '1px solid var(--color-border)',
+                    color: 'var(--color-text-secondary)',
+                  }}
+                >
+                  <Trash2 size={10} />
+                </button>
+              </div>
             );
           })}
         </div>

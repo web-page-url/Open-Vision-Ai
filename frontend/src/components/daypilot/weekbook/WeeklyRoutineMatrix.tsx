@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check } from 'lucide-react';
+import { Check, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { daypilotApi, type HabitsWeekPayload } from '../../../lib/daypilotApi';
 
@@ -50,6 +50,20 @@ export function WeeklyRoutineMatrix({
     }
   };
 
+  const handleDeleteHabit = async (habitId: string, title: string) => {
+    setBusyKey(`del:${habitId}`);
+    try {
+      await daypilotApi.deleteHabit(habitId);
+      toast.success(`Removed "${title}"`);
+      await load();
+      onChanged?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not delete routine');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   if (!data || data.habits.length === 0) return null;
 
   let doneTotal = 0;
@@ -94,14 +108,27 @@ export function WeeklyRoutineMatrix({
 
       <div className="mt-2 space-y-2">
         {data.habits.map((h) => (
-          <div key={h.id} className="grid grid-cols-[1fr_repeat(7,24px)] items-center gap-x-1">
-            <span
-              className="truncate pr-1 text-xs font-medium"
-              style={{ color: 'var(--color-text)' }}
-              title={h.title}
-            >
-              {h.title}
-            </span>
+          <div key={h.id} className="group grid grid-cols-[1fr_repeat(7,24px)] items-center gap-x-1">
+            <div className="flex min-w-0 items-center gap-1 pr-1">
+              <span
+                className="truncate text-xs font-medium"
+                style={{ color: 'var(--color-text)' }}
+                title={h.title}
+              >
+                {h.title}
+              </span>
+              <button
+                type="button"
+                disabled={busyKey === `del:${h.id}`}
+                aria-label={`Delete ${h.title}`}
+                title={`Delete ${h.title}`}
+                onClick={() => void handleDeleteHabit(h.id, h.title)}
+                className="shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer p-0.5 rounded"
+                style={{ color: 'var(--color-text-tertiary)' }}
+              >
+                <Trash2 size={11} />
+              </button>
+            </div>
             {data.dates.map((dt) => {
               const done = data.logs[h.id]?.[dt] === 'done';
               const key = `${h.id}:${dt}`;

@@ -719,6 +719,13 @@ def create_habit(req: HabitCreate, request: Request) -> dict[str, Any]:
     return {"habit": get_daypilot_repo().create_habit(req).model_dump()}
 
 
+@daypilot_router.delete("/habits/{habit_id}")
+def delete_habit(habit_id: str, request: Request) -> dict[str, Any]:
+    check_ultron_request(request)
+    deleted = get_daypilot_repo().delete_habit(habit_id)
+    return {"deleted": deleted, "habit_id": habit_id}
+
+
 @daypilot_router.post("/habits/log")
 def log_habit(req: HabitLogCreate, request: Request) -> dict[str, Any]:
     check_ultron_request(request, json_body=True)
@@ -806,6 +813,21 @@ def get_sleep_week(
         "logs": logs,
         "target_min": settings.sleep_target_min,
     }
+
+
+@daypilot_router.get("/checkins")
+def list_checkins(
+    request: Request,
+    start_date: str | None = Query(default=None),
+    end_date: str | None = Query(default=None),
+) -> dict[str, Any]:
+    check_ultron_request(request)
+    rows = get_daypilot_repo().list_checkins()
+    if start_date:
+        rows = [c for c in rows if c.local_date >= start_date]
+    if end_date:
+        rows = [c for c in rows if c.local_date <= end_date]
+    return {"checkins": [c.model_dump() for c in rows]}
 
 
 @daypilot_router.post("/checkins")

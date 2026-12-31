@@ -572,6 +572,14 @@ export const daypilotApi = {
       { method: 'POST' },
     ),
 
+  getCheckins: (startDate?: string, endDate?: string) => {
+    const params = new URLSearchParams();
+    if (startDate) params.set('start_date', startDate);
+    if (endDate) params.set('end_date', endDate);
+    const qs = params.toString();
+    return dpFetch<{ checkins: DailyCheckin[] }>(qs ? `/checkins?${qs}` : '/checkins');
+  },
+
   upsertCheckin: (body: DailyCheckin) =>
     dpFetch<{ checkin: DailyCheckin }>('/checkins', { method: 'POST', body: JSON.stringify(body) }),
 
@@ -609,6 +617,12 @@ export const daypilotApi = {
       method: 'POST',
       body: JSON.stringify({ title, target_min }),
     }),
+
+  deleteHabit: (habit_id: string) =>
+    dpFetch<{ deleted: boolean; habit_id: string }>(
+      `/habits/${encodeURIComponent(habit_id)}`,
+      { method: 'DELETE' },
+    ),
 
   upsertEnergy: (body: EnergyLog) =>
     dpFetch<{ energy: EnergyLog }>('/energy', { method: 'POST', body: JSON.stringify(body) }),

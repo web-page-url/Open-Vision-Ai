@@ -190,6 +190,9 @@ class DayPilotRepo(Protocol):
         *,
         is_demo: bool = False,
     ) -> Habit: ...
+    def delete_habit(
+        self, habit_id: str, user_id: str = DEFAULT_USER_ID
+    ) -> bool: ...
     def list_habit_logs(self, user_id: str = DEFAULT_USER_ID) -> list[HabitLog]: ...
     def list_habit_logs_range(
         self, start_date: str, end_date: str, user_id: str = DEFAULT_USER_ID
@@ -2173,6 +2176,24 @@ class SQLiteDayPilotRepo:
             local_date=r["local_date"],
             status=r["status"],
         )
+
+    def delete_habit(
+        self, habit_id: str, user_id: str = DEFAULT_USER_ID
+    ) -> bool:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                DELETE FROM dp_habit_logs
+                WHERE habit_id = ?
+                  AND habit_id IN (SELECT id FROM dp_habits WHERE user_id = ?)
+                """,
+                (habit_id, user_id),
+            )
+            cur = conn.execute(
+                "DELETE FROM dp_habits WHERE id = ? AND user_id = ?",
+                (habit_id, user_id),
+            )
+            return cur.rowcount > 0
 
     def delete_habit_log(
         self, habit_id: str, local_date: str, user_id: str = DEFAULT_USER_ID

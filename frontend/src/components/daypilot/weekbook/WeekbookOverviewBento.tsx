@@ -167,6 +167,23 @@ export function WeekbookOverviewBento({
   const [routineNonce, setRoutineNonce] = useState(0);
   const [showBrief, setShowBrief] = useState(false);
   const [weekDays, setWeekDays] = useState<CalendarDayPayload[]>([]);
+  const [doneBlockIds, setDoneBlockIds] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(`daypilot.blockDone.${selectedDate}`);
+      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`daypilot.blockDone.${selectedDate}`);
+      setDoneBlockIds(raw ? (JSON.parse(raw) as Record<string, boolean>) : {});
+    } catch {
+      setDoneBlockIds({});
+    }
+  }, [selectedDate]);
 
   const weekStart = useMemo(() => startOfWeekMon(selectedDate), [selectedDate]);
   const weekEnd = useMemo(() => addDays(weekStart, 6), [weekStart]);
@@ -215,10 +232,28 @@ export function WeekbookOverviewBento({
     return map;
   }, [data.tasks]);
 
+  const habitByTitle = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const h of data.habits) map.set(h.title.trim().toLowerCase(), h.id);
+    return map;
+  }, [data.habits]);
+
+  const doneHabitIds = useMemo(
+    () =>
+      new Set(
+        data.habit_logs_today
+          .filter((l) => l.local_date === selectedDate && l.status === 'done')
+          .map((l) => l.habit_id),
+      ),
+    [data.habit_logs_today, selectedDate],
+  );
+
   const planRows = useMemo(() => {
     const linkedTaskIds = new Set<string>();
     const rows: Array<{
       id: string;
+      blockId: string | null;
+      habitId: string | null;
       timeLabel: string;
       title: string;
       category: string;
@@ -230,12 +265,20 @@ export function WeekbookOverviewBento({
     for (const b of sortedBlocks) {
       const linked = b.task_id ? (taskById.get(b.task_id) ?? null) : null;
       if (linked) linkedTaskIds.add(linked.id);
+      const matchedHabitId = habitByTitle.get(b.title.trim().toLowerCase()) ?? null;
+      const isDone = linked
+        ? linked.status === 'done'
+        : matchedHabitId
+          ? doneHabitIds.has(matchedHabitId)
+          : Boolean(doneBlockIds[b.id]);
       rows.push({
         id: `blk:${b.id}`,
+        blockId: b.id,
+        habitId: matchedHabitId,
         timeLabel: format12h(b.start_min),
         title: b.title,
         category: b.category,
-        done: linked ? linked.status === 'done' : false,
+        done: isDone,
         task: linked,
       });
     }
@@ -244,6 +287,8 @@ export function WeekbookOverviewBento({
       if (t.status === 'archived' || linkedTaskIds.has(t.id)) continue;
       rows.push({
         id: `tsk:${t.id}`,
+        blockId: null,
+        habitId: null,
         timeLabel: t.priority_tier === 'frog' ? 'Top' : 'Task',
         title: t.title,
         category: t.pillar,
@@ -252,19 +297,52 @@ export function WeekbookOverviewBento({
       });
     }
     return rows;
-  }, [data.blocks, data.tasks, taskById]);
+  }, [data.blocks, data.tasks, taskById, habitByTitle, doneHabitIds, doneBlockIds]);
 
-  const toggleTask = async (task: Task) => {
-    setBusyTaskId(task.id);
-    try {
-      await daypilotApi.updateTask(task.id, {
-        status: task.status === 'done' ? 'todo' : 'done',
+  const toggleRow = async (row: (typeof planRows)[number]) => {
+    if (row.task) {
+      setBusyTaskId(row.id);
+      try {
+        await daypilotApi.updateTask(row.task.id, {
+          status: row.task.status === 'done' ? 'todo' : 'done',
+        });
+        onRefresh();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Could not update task');
+      } finally {
+        setBusyTaskId(null);
+      }
+      return;
+    }
+
+    if (row.habitId) {
+      setBusyTaskId(row.id);
+      try {
+        if (row.done) {
+          await daypilotApi.deleteHabitLog(row.habitId, selectedDate);
+        } else {
+          await daypilotApi.logHabit(row.habitId, selectedDate, 'done');
+        }
+        setRoutineNonce((n) => n + 1);
+        onRefresh();
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Could not update habit');
+      } finally {
+        setBusyTaskId(null);
+      }
+      return;
+    }
+
+    if (row.blockId) {
+      setDoneBlockIds((prev) => {
+        const next = { ...prev, [row.blockId!]: !prev[row.blockId!] };
+        try {
+          localStorage.setItem(`daypilot.blockDone.${selectedDate}`, JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
       });
-      onRefresh();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not update task');
-    } finally {
-      setBusyTaskId(null);
     }
   };
 
@@ -395,31 +473,21 @@ export function WeekbookOverviewBento({
                     >
                       {badge.label}
                     </span>
-                    {row.task ? (
-                      <button
-                        type="button"
-                        disabled={busyTaskId === row.task.id}
-                        aria-label={`Mark ${row.title} ${row.done ? 'incomplete' : 'done'}`}
-                        onClick={() => void toggleTask(row.task!)}
-                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full cursor-pointer transition"
-                        style={{
-                          background: row.done ? 'var(--color-accent)' : 'transparent',
-                          color: row.done ? 'var(--color-on-accent)' : 'transparent',
-                          border: `1.5px solid ${row.done ? 'var(--color-accent)' : 'var(--color-border)'}`,
-                        }}
-                      >
-                        <Check size={11} strokeWidth={3.2} />
-                      </button>
-                    ) : (
-                      <span
-                        className="h-5 w-5 shrink-0 rounded-full flex items-center justify-center"
-                        style={{
-                          border: '1.5px solid var(--color-border)',
-                          opacity: 0.45,
-                        }}
-                        aria-hidden
-                      />
-                    )}
+                    <button
+                      type="button"
+                      disabled={busyTaskId === row.id}
+                      aria-pressed={row.done}
+                      aria-label={`Mark ${row.title} ${row.done ? 'incomplete' : 'done'}`}
+                      onClick={() => void toggleRow(row)}
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full cursor-pointer transition hover:scale-110"
+                      style={{
+                        background: row.done ? 'var(--color-accent)' : 'transparent',
+                        color: row.done ? 'var(--color-on-accent)' : 'transparent',
+                        border: `1.5px solid ${row.done ? 'var(--color-accent)' : 'var(--color-border)'}`,
+                      }}
+                    >
+                      <Check size={11} strokeWidth={3.2} />
+                    </button>
                   </li>
                 );
               })}

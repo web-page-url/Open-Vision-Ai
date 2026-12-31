@@ -17,6 +17,7 @@ import {
   Clock,
   Flame,
   Moon,
+  BookOpen,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -69,12 +70,47 @@ const VoiceSetupWizard = lazy(() =>
     default: m.VoiceSetupWizard,
   })),
 );
+const SanctuaryVisionPage = lazy(() =>
+  import('../components/daypilot/weekbook/SanctuaryVisionPage').then((m) => ({
+    default: m.SanctuaryVisionPage,
+  })),
+);
+const Sanctuary2027GoalsPage = lazy(() =>
+  import('../components/daypilot/weekbook/Sanctuary2027GoalsPage').then((m) => ({
+    default: m.Sanctuary2027GoalsPage,
+  })),
+);
+const SanctuaryGoalsRoutinesPage = lazy(() =>
+  import('../components/daypilot/weekbook/SanctuaryGoalsRoutinesPage').then((m) => ({
+    default: m.SanctuaryGoalsRoutinesPage,
+  })),
+);
+const SanctuaryWeeklyInsightsPage = lazy(() =>
+  import('../components/daypilot/weekbook/SanctuaryWeeklyInsightsPage').then((m) => ({
+    default: m.SanctuaryWeeklyInsightsPage,
+  })),
+);
+const SanctuaryJournalPage = lazy(() =>
+  import('../components/daypilot/weekbook/SanctuaryJournalPage').then((m) => ({
+    default: m.SanctuaryJournalPage,
+  })),
+);
 
-type TabKey = 'today' | 'calendar' | 'youtube' | 'goals' | 'insights' | 'settings';
+type TabKey =
+  | 'today'
+  | 'calendar'
+  | 'journal'
+  | 'vision'
+  | 'goals'
+  | 'routines'
+  | 'youtube'
+  | 'insights'
+  | 'settings';
 
 const TABS: Array<{ key: TabKey; path: string; label: string; icon: typeof CalendarCheck2 }> = [
   { key: 'today', path: '/daypilot', label: 'Today Cockpit', icon: CalendarCheck2 },
   { key: 'calendar', path: '/daypilot/calendar', label: 'Calendar', icon: CalendarDays },
+  { key: 'journal', path: '/daypilot/journal', label: 'Daily Journal', icon: BookOpen },
   { key: 'youtube', path: '/daypilot/youtube', label: 'YouTube Studio', icon: Clapperboard },
   { key: 'goals', path: '/daypilot/goals', label: 'Goals & Commitments', icon: Target },
   { key: 'insights', path: '/daypilot/insights', label: 'Insights', icon: Activity },
@@ -83,6 +119,9 @@ const TABS: Array<{ key: TabKey; path: string; label: string; icon: typeof Calen
 
 function tabFromPath(pathname: string): TabKey {
   if (pathname.startsWith('/daypilot/calendar')) return 'calendar';
+  if (pathname.startsWith('/daypilot/journal')) return 'journal';
+  if (pathname.startsWith('/daypilot/vision')) return 'vision';
+  if (pathname.startsWith('/daypilot/routines')) return 'routines';
   if (pathname.startsWith('/daypilot/youtube')) return 'youtube';
   if (pathname.startsWith('/daypilot/goals')) return 'goals';
   if (pathname.startsWith('/daypilot/insights')) return 'insights';
@@ -137,10 +176,13 @@ export function DayPilotPage() {
   const [aiExternalPrompt, setAiExternalPrompt] = useState<string | null>(null);
   const [startingFocus, setStartingFocus] = useState(false);
   const [classicMode, setClassicMode] = useState(false);
+  const [selectedGoalId, setSelectedGoalId] = useState<string | null>(null);
+  const [showClassicGoals, setShowClassicGoals] = useState(false);
+  const [showDetailedInsights, setShowDetailedInsights] = useState(false);
   const themePreset = useAppStore((s) => s.settings.themePreset);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const weekbookActive = isWeekbookTheme(themePreset);
-  const sanctuaryActive = !classicMode && (weekbookActive || themePreset === 'system');
+  const sanctuaryActive = !classicMode;
   const showScenicBackdrop =
     (sanctuaryActive || weekbookActive) && (todayData?.settings.show_scenic_backdrop ?? true);
   const isSunrise = themePreset === 'weekbook-sunrise';
@@ -373,7 +415,7 @@ export function DayPilotPage() {
         </div>
       )}
 
-      <div className={`relative z-10 px-4 sm:px-6 py-5 space-y-5 ${sanctuaryActive ? 'max-w-[1380px] mx-auto' : ''}`}>
+      <div className={`relative z-10 px-4 sm:px-6 pt-5 pb-36 space-y-5 ${sanctuaryActive ? 'max-w-[1380px] mx-auto' : ''}`}>
       <style>{`
         .dp-hero-card {
           background: linear-gradient(135deg, color-mix(in srgb, var(--color-accent) 12%, var(--color-bg-secondary)), var(--color-bg-secondary));
@@ -802,12 +844,76 @@ export function DayPilotPage() {
                 )
               }
             />
+          ) : activeTab === 'journal' ? (
+            <SanctuaryJournalPage
+              todayData={todayData}
+              selectedDate={selectedDate}
+              todayIso={todayIso}
+              onSelectDate={setSelectedDate}
+              onRefresh={() => void loadToday()}
+            />
+          ) : activeTab === 'vision' ? (
+            <SanctuaryVisionPage
+              onSelectGoal={(goalId) => {
+                setSelectedGoalId(goalId);
+                setShowClassicGoals(false);
+                navigate('/daypilot/goals');
+              }}
+            />
+          ) : activeTab === 'routines' ? (
+            <SanctuaryGoalsRoutinesPage
+              todayData={todayData}
+              selectedDate={selectedDate}
+              onRefresh={() => void loadToday()}
+              onSpeakGoals={() => setVoiceDrawerOpen(true)}
+            />
           ) : activeTab === 'youtube' ? (
             <YouTubeStudio onPushedToToday={() => void loadToday()} />
           ) : activeTab === 'goals' ? (
-            <GoalsCommitments />
+            sanctuaryActive && !showClassicGoals ? (
+              <Sanctuary2027GoalsPage
+                initialGoalId={selectedGoalId}
+                onOpenClassicGoals={() => setShowClassicGoals(true)}
+                onPlannedTask={() => void loadToday()}
+              />
+            ) : (
+              <div className="space-y-3">
+                {sanctuaryActive && (
+                  <button
+                    type="button"
+                    onClick={() => setShowClassicGoals(false)}
+                    className="dp-glass rounded-full px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+                    style={{ color: 'var(--color-accent)' }}
+                  >
+                    ← Back to 2027 Goals
+                  </button>
+                )}
+                <GoalsCommitments />
+              </div>
+            )
           ) : activeTab === 'insights' ? (
-            <InsightsPanel />
+            sanctuaryActive && !showDetailedInsights ? (
+              <SanctuaryWeeklyInsightsPage
+                todayData={todayData}
+                selectedDate={selectedDate}
+                onOpenDetailedInsights={() => setShowDetailedInsights(true)}
+                onRefresh={() => void loadToday()}
+              />
+            ) : (
+              <div className="space-y-3">
+                {sanctuaryActive && (
+                  <button
+                    type="button"
+                    onClick={() => setShowDetailedInsights(false)}
+                    className="dp-glass rounded-full px-3.5 py-1.5 text-xs font-medium cursor-pointer"
+                    style={{ color: 'var(--color-accent)' }}
+                  >
+                    ← Back to Weekly Insights
+                  </button>
+                )}
+                <InsightsPanel />
+              </div>
+            )
           ) : (
             <DayPilotSettings
               onChanged={() => void loadToday()}

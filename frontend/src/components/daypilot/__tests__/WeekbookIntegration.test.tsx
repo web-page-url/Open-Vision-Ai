@@ -16,6 +16,8 @@ import { SleepKpiCard, formatSleepMin } from '../weekbook/SleepKpiCard';
 import { FocusKpiCard } from '../weekbook/FocusKpiCard';
 import { ScheduledWeekSparkline } from '../weekbook/WeekbookOverviewBento';
 import { SanctuaryVoiceDrawer } from '../weekbook/SanctuaryVoiceDrawer';
+import { SanctuaryWeeklyInsightsView } from '../weekbook/SanctuaryWeeklyInsightsPage';
+import { SanctuaryJournalPage } from '../weekbook/SanctuaryJournalPage';
 
 describe('Plan 23 Weekbook integration widgets SSR', () => {
   it('renders ClockDialWidget with next and later labels', () => {
@@ -307,5 +309,165 @@ describe('Plan 23 Weekbook integration widgets SSR', () => {
     expect(html).toContain('Talk through your week');
     expect(html).toContain('Log 1 glass of water');
     expect(html).toContain('Full Voice HUD');
+  });
+
+  it('renders SanctuaryWeeklyInsightsView with 2x2 bento cards', () => {
+    const html = renderToStaticMarkup(
+      <SanctuaryWeeklyInsightsView
+        selectedDate="2026-12-31"
+        hydrationGlasses={4}
+        goals={[
+          {
+            id: 'g1',
+            area: 'youtube_ai',
+            title: 'Publish two reels',
+            metric_label: 'weekly',
+            metric_current: 1,
+            metric_target: 2,
+            target_date: '2027-12-31',
+            status: 'active',
+            cover_image: 'film',
+            milestones: [],
+            progress_pct: 50,
+          },
+        ]}
+        days={[
+          {
+            local_date: '2026-12-28',
+            blocks: [
+              {
+                id: 'b1',
+                local_date: '2026-12-28',
+                start_min: 9 * 60,
+                end_min: 12 * 60,
+                category: 'youtube',
+                title: 'Edit reels',
+                protected: false,
+                task_id: null,
+                commitment_id: null,
+                is_demo: false,
+              },
+            ],
+            tasks: [],
+            commitments: [],
+            video_deadlines: [],
+            milestones: [],
+            free_slots: [],
+            stats: { blocks_count: 1, tasks_total: 4, tasks_done: 1, commitments_pending: 0 },
+          },
+        ]}
+        onIncrementGoal={vi.fn()}
+        onOpenDetailedInsights={vi.fn()}
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(html).toContain('Weekly');
+    expect(html).toContain('insights');
+    expect(html).toContain('25%');
+    expect(html).toContain('Time by area');
+    expect(html).toContain('Publish two reels');
+  });
+
+  it('renders SanctuaryJournalPage with Top 3 must-dos, Other tasks, and journal fields', () => {
+    const html = renderToStaticMarkup(
+      <SanctuaryJournalPage
+        selectedDate="2026-12-31"
+        todayIso="2026-12-31"
+        onSelectDate={vi.fn()}
+        onRefresh={vi.fn()}
+        todayData={{
+          local_date: '2026-12-31',
+          settings: {} as never,
+          top3: [],
+          tasks: [
+            {
+              id: 't-must',
+              title: 'Ship Daily Journal',
+              notes: '',
+              pillar: 'office',
+              career_restricted: false,
+              priority_tier: 'frog',
+              is_frog: true,
+              status: 'done',
+              energy_required: 'high',
+              estimated_min: 30,
+              actual_min: 0,
+              scheduled_date: '2026-12-31',
+              due_at: null,
+              waiting_on: null,
+              postpone_count: 0,
+              delay_reason: null,
+              video_project_id: null,
+              goal_id: null,
+              is_demo: false,
+              created_at: '2026-12-31T00:00:00Z',
+              updated_at: '2026-12-31T00:00:00Z',
+            },
+            {
+              id: 't-other',
+              title: 'Evening walk',
+              notes: '',
+              pillar: 'life',
+              career_restricted: false,
+              priority_tier: 'normal',
+              is_frog: false,
+              status: 'todo',
+              energy_required: 'low',
+              estimated_min: 20,
+              actual_min: 0,
+              scheduled_date: '2026-12-31',
+              due_at: null,
+              waiting_on: null,
+              postpone_count: 0,
+              delay_reason: null,
+              video_project_id: null,
+              goal_id: null,
+              is_demo: false,
+              created_at: '2026-12-31T00:00:00Z',
+              updated_at: '2026-12-31T00:00:00Z',
+            },
+          ],
+          backlog: [],
+          rollover: [],
+          blocks: [],
+          commitments: [],
+          focus: null,
+          distractions: [],
+          habits: [],
+          habit_logs_today: [],
+          friction: [],
+          checkin: {
+            local_date: '2026-12-31',
+            main_outcome: 'Finish year strong',
+            why: 'Grateful for steady momentum.',
+            definition_of_done: '',
+            likely_obstacle: '',
+            if_then_plan: '',
+            office_shutdown_done: false,
+            evening_review_done: false,
+            evening_wins: 'Shipped Weekbook Sanctuary',
+            evening_carry_note: '',
+            hydration_glasses: 4,
+            mood: 'good',
+          },
+          sleep: {
+            bedtime_hhmm: '22:30',
+            wake_hhmm: '06:15',
+            minutes: 465,
+            hours_label: '7h 45m',
+            gentle_flag: false,
+            note: 'On target',
+          },
+          creator_capacity: {} as never,
+        }}
+      />,
+    );
+    expect(html).toContain('Top 3 · Must complete today');
+    expect(html).toContain('Ship Daily Journal');
+    expect(html).toContain('1/3 done');
+    expect(html).toContain('Other tasks');
+    expect(html).toContain('Evening walk');
+    expect(html).toContain('Finish year strong');
+    expect(html).toContain('Grateful for steady momentum.');
   });
 });
