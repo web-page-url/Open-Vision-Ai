@@ -12,6 +12,9 @@ import {
 } from '../weekbook/ScheduledWeekChart';
 import { WeeklyAgendaView } from '../weekbook/WeeklyAgendaView';
 import { GentleNudgeBannerView } from '../weekbook/GentleNudgeBanner';
+import { SleepKpiCard } from '../weekbook/SleepKpiCard';
+import { FocusKpiCard } from '../weekbook/FocusKpiCard';
+import { ScheduledWeekSparkline } from '../weekbook/WeekbookOverviewBento';
 
 describe('Plan 23 Weekbook integration widgets SSR', () => {
   it('renders ClockDialWidget with next and later labels', () => {
@@ -229,5 +232,61 @@ describe('Plan 23 Weekbook integration widgets SSR', () => {
     expect(html).toContain('+1 Glass');
     expect(html).toContain('Snooze 30m');
     expect(html).toContain('Got it');
+  });
+
+  it('renders Plan 24 Sanctuary KPI cards and lightweight ScheduledWeekSparkline', () => {
+    const sleepHtml = renderToStaticMarkup(
+      <SleepKpiCard
+        selectedDate="2026-12-31"
+        sleep={{
+          bedtime_hhmm: '22:30',
+          wake_hhmm: '06:15',
+          minutes: 465,
+          hours_label: '7h 45m',
+          gentle_flag: false,
+          note: 'On target',
+        }}
+      />,
+    );
+    expect(sleepHtml).toContain('Sleep');
+    expect(sleepHtml).toContain('7h 45m');
+
+    const focusHtml = renderToStaticMarkup(
+      <FocusKpiCard focus={null} onChanged={vi.fn()} />,
+    );
+    expect(focusHtml).toContain('Focus timer');
+    expect(focusHtml).toContain('25:00');
+
+    const sparkHtml = renderToStaticMarkup(
+      <ScheduledWeekSparkline
+        days={[
+          {
+            local_date: '2026-12-28',
+            blocks: [
+              {
+                id: 'b1',
+                local_date: '2026-12-28',
+                start_min: 9 * 60,
+                end_min: 11 * 60 + 30,
+                category: 'youtube',
+                title: 'Film AI Demo',
+                protected: false,
+                task_id: null,
+                commitment_id: null,
+                is_demo: false,
+              },
+            ],
+            tasks: [],
+            commitments: [],
+            video_deadlines: [],
+            milestones: [],
+            free_slots: [],
+            stats: { blocks_count: 1, tasks_total: 0, tasks_done: 0, commitments_pending: 0 },
+          },
+        ]}
+      />,
+    );
+    expect(sparkHtml).toContain('Scheduled this week');
+    expect(sparkHtml).toContain('2h 30m');
   });
 });

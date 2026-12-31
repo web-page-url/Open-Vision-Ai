@@ -6,6 +6,7 @@ interface ClockDialWidgetProps {
   tasks: Task[];
   wakeMin?: number;
   bedMin?: number;
+  variant?: 'card' | 'floating';
 }
 
 const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -21,6 +22,7 @@ export function ClockDialWidget({
   tasks,
   wakeMin = 6 * 60 + 15,
   bedMin = 22 * 60 + 30,
+  variant = 'card',
 }: ClockDialWidgetProps) {
   const now = new Date();
   const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -49,18 +51,24 @@ export function ClockDialWidget({
   const circ = 2 * Math.PI * radius;
   const arcLen = Math.max(0.06, progress) * circ;
 
+  const isFloating = variant === 'floating';
   return (
     <div
-      className="relative mx-auto h-[184px] w-[184px] shrink-0"
+      className={`relative mx-auto shrink-0 ${isFloating ? 'h-[196px] w-[196px]' : 'h-[184px] w-[184px]'}`}
       aria-label={`Schedule clock dial: next up ${nextLabel}`}
+      style={
+        isFloating
+          ? { filter: 'drop-shadow(0 0 28px color-mix(in srgb, var(--color-accent) 26%, transparent))' }
+          : undefined
+      }
     >
       <svg viewBox="0 0 210 210" className="h-full w-full">
         <circle
           cx="105"
           cy="105"
           r="98"
-          fill="var(--dp-glass-bg)"
-          stroke="var(--dp-glass-border)"
+          fill={isFloating ? 'color-mix(in srgb, var(--color-accent) 10%, rgba(4, 15, 34, 0.36))' : 'var(--dp-glass-bg)'}
+          stroke={isFloating ? 'color-mix(in srgb, var(--color-accent) 32%, transparent)' : 'var(--dp-glass-border)'}
           strokeWidth="1.2"
         />
         {ticks.map((i) => {

@@ -7,8 +7,17 @@
   background: var(--dp-glass-bg);
   border: 1px solid var(--dp-glass-border);
   box-shadow: var(--dp-glass-shadow);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+}
+
+@keyframes wb-wave-drift {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-60px); }
+}
+
+.wb-wave-running {
+  animation: wb-wave-drift 3.2s linear infinite;
 }
 
 .dp-hero-glow {
@@ -17,7 +26,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dp-glass,
-  .dp-hero-glow {
+  .dp-hero-glow,
+  .wb-wave-running {
     transition: none !important;
     animation: none !important;
   }

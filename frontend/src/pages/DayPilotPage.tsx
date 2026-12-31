@@ -31,10 +31,17 @@ import { QuickCaptureModal } from '../components/daypilot/QuickCaptureModal';
 import { ThemeSwitcher } from '../components/ThemeSwitcher';
 import { useScreenContextStore } from '../lib/screenContextStore';
 import { useAppStore } from '../lib/store';
-import { isWeekbookTheme } from '../lib/themes';
+import {
+  applyThemeToDocument,
+  isWeekbookTheme,
+  syncPresetSelection,
+} from '../lib/themes';
 import { ClockDialWidget } from '../components/daypilot/weekbook/ClockDialWidget';
 import { MorningBriefCard } from '../components/daypilot/weekbook/MorningBriefCard';
 import { GentleNudgeBanner } from '../components/daypilot/weekbook/GentleNudgeBanner';
+import { WeekbookHeroShell } from '../components/daypilot/weekbook/WeekbookHeroShell';
+import { WeekbookKpiStrip } from '../components/daypilot/weekbook/WeekbookKpiStrip';
+import { WeekbookOverviewBento } from '../components/daypilot/weekbook/WeekbookOverviewBento';
 
 const CalendarView = lazy(() =>
   import('../components/daypilot/CalendarView').then((m) => ({ default: m.CalendarView })),
@@ -127,11 +134,25 @@ export function DayPilotPage() {
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const [aiExternalPrompt, setAiExternalPrompt] = useState<string | null>(null);
   const [startingFocus, setStartingFocus] = useState(false);
+  const [classicMode, setClassicMode] = useState(false);
   const themePreset = useAppStore((s) => s.settings.themePreset);
+  const updateSettings = useAppStore((s) => s.updateSettings);
   const weekbookActive = isWeekbookTheme(themePreset);
+  const sanctuaryActive = !classicMode && (weekbookActive || themePreset === 'system');
   const showScenicBackdrop =
-    weekbookActive && (todayData?.settings.show_scenic_backdrop ?? true);
+    (sanctuaryActive || weekbookActive) && (todayData?.settings.show_scenic_backdrop ?? true);
   const isSunrise = themePreset === 'weekbook-sunrise';
+  const handleToggleAuroraSunrise = useCallback(() => {
+    const target = isSunrise ? 'weekbook-aurora' : 'weekbook-sunrise';
+    const next = syncPresetSelection(target);
+    updateSettings(next);
+    applyThemeToDocument(next.theme, next.themePreset);
+  }, [isSunrise, updateSettings]);
+  const parseHHMM = (val?: string, fallback = 0): number => {
+    if (!val || !val.includes(':')) return fallback;
+    const [h, m] = val.split(':').map(Number);
+    return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : fallback;
+  };
   const greetingTime = (() => {
     const h = new Date().getHours();
     return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
@@ -327,7 +348,9 @@ export function DayPilotPage() {
     <div className="h-full overflow-y-auto relative">
       {showScenicBackdrop && (
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-[440px] overflow-hidden select-none"
+          className={`pointer-events-none absolute inset-x-0 top-0 overflow-hidden select-none ${
+            sanctuaryActive ? 'h-[540px]' : 'h-[440px]'
+          }`}
           aria-hidden="true"
         >
           <img
@@ -341,14 +364,14 @@ export function DayPilotPage() {
             className="absolute inset-0"
             style={{
               background: isSunrise
-                ? 'linear-gradient(to bottom, rgba(232,243,251,0.58) 0%, rgba(232,243,251,0.18) 38%, var(--color-bg) 96%)'
-                : 'linear-gradient(to bottom, rgba(2,11,28,0.48) 0%, rgba(2,11,28,0.16) 38%, var(--color-bg) 96%)',
+                ? 'linear-gradient(to bottom, rgba(232,243,251,0.42) 0%, rgba(232,243,251,0.14) 40%, var(--color-bg) 96%)'
+                : 'linear-gradient(to bottom, rgba(2,11,28,0.34) 0%, rgba(2,11,28,0.14) 42%, var(--color-bg) 96%)',
             }}
           />
         </div>
       )}
 
-      <div className="relative z-10 px-4 sm:px-6 py-5 space-y-4">
+      <div className={`relative z-10 px-4 sm:px-6 py-5 space-y-5 ${sanctuaryActive ? 'max-w-[1380px] mx-auto' : ''}`}>
       <style>{`
         .dp-hero-card {
           background: linear-gradient(135deg, color-mix(in srgb, var(--color-accent) 12%, var(--color-bg-secondary)), var(--color-bg-secondary));
@@ -375,6 +398,30 @@ export function DayPilotPage() {
         }
       `}</style>
 
+      {sanctuaryActive ? (
+        <WeekbookHeroShell
+          activeTab={activeTab}
+          onNavigate={(path) => navigate(path)}
+          selectedDate={selectedDate}
+          todayIso={todayIso}
+          onResetToday={() => setSelectedDate(todayIso)}
+          displayName={todayData?.settings.display_name || 'Anubhav'}
+          isSunrise={isSunrise}
+          onToggleAuroraSunrise={handleToggleAuroraSunrise}
+          onToggleClassicMode={() => setClassicMode(true)}
+          onOpenVoice={() => navigate('/ultron')}
+          onOpenVoiceSetup={() => setVoiceSetupOpen(true)}
+          onOpenQuickCapture={() => setCaptureOpen(true)}
+          onOpenDebrief={() => setDebriefOpen(true)}
+          onAiSubmitted={() => void loadToday()}
+          showHero={activeTab === 'today' && Boolean(todayData)}
+          blocks={todayData?.blocks ?? []}
+          tasks={todayData?.tasks ?? []}
+          wakeMin={parseHHMM(todayData?.settings.wake_hhmm, 6 * 60 + 15)}
+          bedMin={parseHHMM(todayData?.settings.bedtime_hhmm, 22 * 60 + 30)}
+        />
+      ) : (
+      <>
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -410,6 +457,21 @@ export function DayPilotPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          {classicMode && (
+            <button
+              type="button"
+              onClick={() => setClassicMode(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+              style={{
+                background: 'var(--color-accent-subtle)',
+                border: '1px solid var(--color-accent)',
+                color: 'var(--color-accent)',
+              }}
+            >
+              <Sparkles size={13} />
+              <span>Sanctuary View</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setDebriefOpen(true)}
@@ -618,6 +680,8 @@ export function DayPilotPage() {
           )}
         </div>
       )}
+      </>
+      )}
 
       {todayData && <GentleNudgeBanner onActionApplied={() => void loadToday()} />}
 
@@ -688,12 +752,31 @@ export function DayPilotPage() {
           </button>
         </div>
       ) : activeTab === 'today' ? (
-        <TodayCockpit
-          data={todayData}
-          onRefresh={() => void loadToday()}
-          onOpenQuickCapture={() => setCaptureOpen(true)}
-          coachDock={<CoachDock onApplied={() => void loadToday()} />}
-        />
+        sanctuaryActive ? (
+          <div className="space-y-4">
+            <WeekbookKpiStrip
+              data={todayData}
+              selectedDate={selectedDate}
+              onRefresh={() => void loadToday()}
+            />
+            <WeekbookOverviewBento
+              data={todayData}
+              selectedDate={selectedDate}
+              todayIso={todayIso}
+              onSelectDate={setSelectedDate}
+              onRefresh={() => void loadToday()}
+              onOpenQuickCapture={() => setCaptureOpen(true)}
+              onOpenDebrief={() => setDebriefOpen(true)}
+            />
+          </div>
+        ) : (
+          <TodayCockpit
+            data={todayData}
+            onRefresh={() => void loadToday()}
+            onOpenQuickCapture={() => setCaptureOpen(true)}
+            coachDock={<CoachDock onApplied={() => void loadToday()} />}
+          />
+        )
       ) : (
         <Suspense
           fallback={
