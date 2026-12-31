@@ -277,7 +277,7 @@ export function JournalCalendarView({
                   onSelectDate(cell.iso);
                   if (!cell.inMonth) setMonthKey(monthKeyFromIso(cell.iso));
                 }}
-                className="flex min-h-[82px] flex-col items-start justify-between rounded-2xl p-2 text-left transition cursor-pointer"
+                className="flex min-h-[60px] sm:min-h-[82px] flex-col items-start justify-between rounded-xl sm:rounded-2xl p-1.5 sm:p-2 text-left transition cursor-pointer"
                 style={{
                   background: isSelected
                     ? 'color-mix(in srgb, var(--color-accent) 16%, var(--color-bg))'

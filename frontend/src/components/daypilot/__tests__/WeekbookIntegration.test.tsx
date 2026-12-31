@@ -345,6 +345,7 @@ describe('Plan 23 Weekbook integration widgets SSR', () => {
                 protected: false,
                 task_id: null,
                 commitment_id: null,
+                completed: true,
                 is_demo: false,
               },
             ],
@@ -363,7 +364,7 @@ describe('Plan 23 Weekbook integration widgets SSR', () => {
     );
     expect(html).toContain('Weekly');
     expect(html).toContain('insights');
-    expect(html).toContain('25%');
+    expect(html).toContain('40%');
     expect(html).toContain('Time by area');
     expect(html).toContain('Publish two reels');
   });

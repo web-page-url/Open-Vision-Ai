@@ -66,14 +66,18 @@ export function SanctuaryWeeklyInsightsView({
   const totalMin = minutesPerDay.reduce((a, b) => a + b, 0);
   const maxMin = Math.max(120, ...minutesPerDay);
 
-  let tasksTotal = 0;
-  let tasksDone = 0;
+  let itemsTotal = 0;
+  let itemsDone = 0;
   const areaMin = { Creative: 0, Work: 0, Health: 0, Personal: 0 };
 
   for (const d of days) {
-    tasksTotal += d.stats.tasks_total;
-    tasksDone += d.stats.tasks_done;
+    itemsTotal += d.stats.tasks_total;
+    itemsDone += d.stats.tasks_done;
     for (const b of d.blocks) {
+      if (!b.task_id) {
+        itemsTotal += 1;
+        if (b.completed) itemsDone += 1;
+      }
       const dur = Math.max(0, b.end_min - b.start_min);
       if (b.category === 'youtube') areaMin.Creative += dur;
       else if (b.category === 'office') areaMin.Work += dur;
@@ -82,7 +86,7 @@ export function SanctuaryWeeklyInsightsView({
     }
   }
 
-  const pct = tasksTotal > 0 ? Math.round((tasksDone / tasksTotal) * 100) : 0;
+  const pct = itemsTotal > 0 ? Math.round((itemsDone / itemsTotal) * 100) : 0;
   const areaRows: Array<{ label: string; min: number; color: string }> = [
     { label: 'Creative', min: areaMin.Creative, color: '#22d3ee' },
     { label: 'Work', min: areaMin.Work, color: '#a78bfa' },
@@ -154,7 +158,7 @@ export function SanctuaryWeeklyInsightsView({
                 {pct}%
               </span>
               <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                {tasksDone} of {tasksTotal} tasks done
+                {itemsDone} of {itemsTotal} tasks &amp; blocks done
               </span>
             </div>
           </div>

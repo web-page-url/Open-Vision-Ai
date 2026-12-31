@@ -22,7 +22,11 @@ import httpx
 
 from ultron.daypilot.calendar_engine import build_calendar_range
 from ultron.daypilot.capacity import find_free_slots, validate_no_overlap
-from ultron.daypilot.coach import PERSONA_TONES, run_offline_coach
+from ultron.daypilot.coach import (
+    PERSONA_TONES,
+    run_offline_coach,
+    try_fast_journal_or_agenda_command,
+)
 from ultron.daypilot.indicators import compute_friction_radar
 from ultron.daypilot.models import (
     ProposedDayPlan,
@@ -549,6 +553,13 @@ def run_llm_daypilot_coach(
     persona: str = "jarvis",
 ) -> dict[str, Any]:
     """AI-first coach: uses Ollama/Cloud LLM when enabled, else offline coach."""
+    if prompt and not playbook:
+        fast = try_fast_journal_or_agenda_command(
+            repo, prompt=prompt, persona=persona
+        )
+        if fast is not None:
+            return fast
+
     settings = repo.get_settings()
     if settings.ai_mode == "offline" or playbook in (
         "restart_10m",

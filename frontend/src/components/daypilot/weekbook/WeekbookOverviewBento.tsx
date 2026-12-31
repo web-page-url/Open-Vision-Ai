@@ -167,23 +167,11 @@ export function WeekbookOverviewBento({
   const [routineNonce, setRoutineNonce] = useState(0);
   const [showBrief, setShowBrief] = useState(false);
   const [weekDays, setWeekDays] = useState<CalendarDayPayload[]>([]);
-  const [doneBlockIds, setDoneBlockIds] = useState<Record<string, boolean>>(() => {
-    try {
-      const raw = localStorage.getItem(`daypilot.blockDone.${selectedDate}`);
-      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
-    } catch {
-      return {};
-    }
-  });
+  const [optimisticBlocks, setOptimisticBlocks] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(`daypilot.blockDone.${selectedDate}`);
-      setDoneBlockIds(raw ? (JSON.parse(raw) as Record<string, boolean>) : {});
-    } catch {
-      setDoneBlockIds({});
-    }
-  }, [selectedDate]);
+    setOptimisticBlocks({});
+  }, [selectedDate, data.blocks]);
 
   const weekStart = useMemo(() => startOfWeekMon(selectedDate), [selectedDate]);
   const weekEnd = useMemo(() => addDays(weekStart, 6), [weekStart]);
@@ -270,7 +258,9 @@ export function WeekbookOverviewBento({
         ? linked.status === 'done'
         : matchedHabitId
           ? doneHabitIds.has(matchedHabitId)
-          : Boolean(doneBlockIds[b.id]);
+          : b.id in optimisticBlocks
+            ? optimisticBlocks[b.id]
+            : Boolean(b.completed);
       rows.push({
         id: `blk:${b.id}`,
         blockId: b.id,
@@ -297,7 +287,7 @@ export function WeekbookOverviewBento({
       });
     }
     return rows;
-  }, [data.blocks, data.tasks, taskById, habitByTitle, doneHabitIds, doneBlockIds]);
+  }, [data.blocks, data.tasks, taskById, habitByTitle, doneHabitIds, optimisticBlocks]);
 
   const toggleRow = async (row: (typeof planRows)[number]) => {
     if (row.task) {
@@ -323,6 +313,9 @@ export function WeekbookOverviewBento({
         } else {
           await daypilotApi.logHabit(row.habitId, selectedDate, 'done');
         }
+        if (row.blockId) {
+          await daypilotApi.updateBlock(row.blockId, { completed: !row.done }).catch(() => undefined);
+        }
         setRoutineNonce((n) => n + 1);
         onRefresh();
       } catch (err) {
@@ -334,15 +327,22 @@ export function WeekbookOverviewBento({
     }
 
     if (row.blockId) {
-      setDoneBlockIds((prev) => {
-        const next = { ...prev, [row.blockId!]: !prev[row.blockId!] };
-        try {
-          localStorage.setItem(`daypilot.blockDone.${selectedDate}`, JSON.stringify(next));
-        } catch {
-          // ignore storage quota errors
-        }
-        return next;
-      });
+      const nextDone = !row.done;
+      setBusyTaskId(row.id);
+      setOptimisticBlocks((prev) => ({ ...prev, [row.blockId!]: nextDone }));
+      try {
+        await daypilotApi.updateBlock(row.blockId, { completed: nextDone });
+        onRefresh();
+      } catch (err) {
+        setOptimisticBlocks((prev) => {
+          const copy = { ...prev };
+          delete copy[row.blockId!];
+          return copy;
+        });
+        toast.error(err instanceof Error ? err.message : 'Could not update block');
+      } finally {
+        setBusyTaskId(null);
+      }
     }
   };
 

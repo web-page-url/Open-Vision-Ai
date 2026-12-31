@@ -35,6 +35,8 @@ type SpeechRecCtor = new () => {
 const QUICK_PROMPTS = [
   'Log 1 glass of water',
   "I'm feeling great today",
+  'Top 3: Ship my main deliverable',
+  'Journal: Feeling focused and steady today',
   'Plan my afternoon',
 ];
 

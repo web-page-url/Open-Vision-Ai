@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Clock, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { Check, Clock, GripVertical, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   daypilotApi,
@@ -73,6 +73,35 @@ export function WeeklyAgendaView({
   const [editTaskPillar, setEditTaskPillar] = useState<Pillar>('life');
 
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [dragOverDate, setDragOverDate] = useState<string | null>(null);
+  const [draggingPayload, setDraggingPayload] = useState<{
+    kind: 'block' | 'task';
+    id: string;
+    title: string;
+    sourceDate: string;
+  } | null>(null);
+
+  const handleDropOnDay = async (targetDate: string) => {
+    const payload = draggingPayload;
+    setDragOverDate(null);
+    setDraggingPayload(null);
+    if (!payload || payload.sourceDate === targetDate) return;
+
+    setBusyId(`drop:${payload.id}`);
+    try {
+      if (payload.kind === 'block') {
+        await daypilotApi.updateBlock(payload.id, { local_date: targetDate });
+      } else {
+        await daypilotApi.updateTask(payload.id, { scheduled_date: targetDate });
+      }
+      toast.success(`Moved "${payload.title}" to ${targetDate}`);
+      onDataChanged();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not move item to that day');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const handleInlineAddTask = async (iso: string) => {
     const title = draftTitle.trim();
@@ -264,11 +293,32 @@ export function WeeklyAgendaView({
           <section
             key={day.local_date}
             onClick={() => onSelectDate(day.local_date)}
+            onDragOver={(e) => {
+              if (!draggingPayload || draggingPayload.sourceDate === day.local_date) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              if (dragOverDate !== day.local_date) setDragOverDate(day.local_date);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                if (dragOverDate === day.local_date) setDragOverDate(null);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              void handleDropOnDay(day.local_date);
+            }}
             className="dp-glass rounded-[20px] p-3 flex flex-col justify-between transition"
             style={{
-              border: `1px solid ${
-                isToday || isSelected ? 'var(--color-accent)' : 'var(--dp-glass-border)'
+              border: `1px ${dragOverDate === day.local_date ? 'dashed' : 'solid'} ${
+                dragOverDate === day.local_date || isToday || isSelected
+                  ? 'var(--color-accent)'
+                  : 'var(--dp-glass-border)'
               }`,
+              background:
+                dragOverDate === day.local_date
+                  ? 'color-mix(in srgb, var(--color-accent) 12%, var(--dp-glass-bg))'
+                  : undefined,
             }}
           >
             <div>
@@ -393,20 +443,43 @@ export function WeeklyAgendaView({
                   return (
                     <div
                       key={blk.id}
-                      className="group relative rounded-xl px-2.5 py-2 text-xs transition"
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', `block:${blk.id}`);
+                        setDraggingPayload({
+                          kind: 'block',
+                          id: blk.id,
+                          title: blk.title,
+                          sourceDate: day.local_date,
+                        });
+                      }}
+                      onDragEnd={() => {
+                        setDraggingPayload(null);
+                        setDragOverDate(null);
+                      }}
+                      className="group relative rounded-xl px-2.5 py-2 text-xs transition cursor-grab active:cursor-grabbing"
                       style={{
                         background: 'var(--color-accent-subtle)',
                         border: '1px solid var(--color-border)',
+                        opacity: draggingPayload?.id === blk.id ? 0.5 : 1,
                       }}
                     >
                       <div className="flex items-center justify-between gap-1">
                         <div
-                          className="text-[10px] font-medium tabular-nums"
+                          className="flex items-center gap-1 text-[10px] font-medium tabular-nums"
                           style={{ color: 'var(--color-text-secondary)' }}
                         >
-                          {formatMinHHMM(blk.start_min)}–{formatMinHHMM(blk.end_min)}
+                          <GripVertical
+                            size={10}
+                            className="shrink-0 opacity-40 group-hover:opacity-90"
+                            aria-hidden
+                          />
+                          <span>
+                            {formatMinHHMM(blk.start_min)}–{formatMinHHMM(blk.end_min)}
+                          </span>
                         </div>
-                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition">
+                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-85 transition">
                           <button
                             type="button"
                             disabled={busyId === `blk:${blk.id}`}
@@ -524,10 +597,26 @@ export function WeeklyAgendaView({
                   return (
                     <div
                       key={task.id}
-                      className="group rounded-xl px-2.5 py-2 text-xs space-y-1.5"
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', `task:${task.id}`);
+                        setDraggingPayload({
+                          kind: 'task',
+                          id: task.id,
+                          title: task.title,
+                          sourceDate: day.local_date,
+                        });
+                      }}
+                      onDragEnd={() => {
+                        setDraggingPayload(null);
+                        setDragOverDate(null);
+                      }}
+                      className="group rounded-xl px-2.5 py-2 text-xs space-y-1.5 cursor-grab active:cursor-grabbing"
                       style={{
                         background: 'var(--color-bg)',
                         border: '1px solid var(--color-border)',
+                        opacity: draggingPayload?.id === task.id ? 0.5 : 1,
                       }}
                     >
                       <div className="flex items-start justify-between gap-1.5">

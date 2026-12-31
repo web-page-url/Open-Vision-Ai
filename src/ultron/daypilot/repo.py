@@ -590,6 +590,10 @@ class SQLiteDayPilotRepo:
             }
             if "ics_uid" not in block_cols:
                 conn.execute("ALTER TABLE dp_time_blocks ADD COLUMN ics_uid TEXT")
+            if "completed" not in block_cols:
+                conn.execute(
+                    "ALTER TABLE dp_time_blocks ADD COLUMN completed INTEGER NOT NULL DEFAULT 0"
+                )
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_dp_blocks_user_ics_uid "
                 "ON dp_time_blocks(user_id, ics_uid) WHERE ics_uid IS NOT NULL"
@@ -1079,6 +1083,7 @@ class SQLiteDayPilotRepo:
             task_id=r["task_id"],
             commitment_id=r["commitment_id"],
             ics_uid=r["ics_uid"] if "ics_uid" in r.keys() else None,
+            completed=bool(r["completed"]) if "completed" in r.keys() else False,
             is_demo=bool(r["is_demo"]),
         )
 
@@ -1192,7 +1197,7 @@ class SQLiteDayPilotRepo:
                     """
                     UPDATE dp_time_blocks SET
                         local_date=?, start_min=?, end_min=?, category=?, title=?,
-                        protected=?, task_id=?, commitment_id=?
+                        protected=?, task_id=?, commitment_id=?, completed=?
                     WHERE id=? AND user_id=?
                     """,
                     (
@@ -1204,6 +1209,7 @@ class SQLiteDayPilotRepo:
                         int(patch.protected if patch.protected is not None else current.protected),
                         patch.task_id if patch.task_id is not None else current.task_id,
                         patch.commitment_id if patch.commitment_id is not None else current.commitment_id,
+                        int(patch.completed if patch.completed is not None else current.completed),
                         block_id,
                         user_id,
                     ),

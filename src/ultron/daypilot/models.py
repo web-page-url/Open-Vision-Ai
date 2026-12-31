@@ -227,6 +227,7 @@ class TimeBlock(BaseModel):
     task_id: str | None = None
     commitment_id: str | None = None
     ics_uid: str | None = None
+    completed: bool = False
     is_demo: bool = False
 
 
@@ -251,6 +252,7 @@ class TimeBlockUpdate(BaseModel):
     protected: bool | None = None
     task_id: str | None = None
     commitment_id: str | None = None
+    completed: bool | None = None
 
 
 class ApplyTemplateRequest(BaseModel):

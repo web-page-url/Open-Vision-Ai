@@ -103,6 +103,7 @@ export interface TimeBlock {
   protected: boolean;
   task_id: string | null;
   commitment_id: string | null;
+  completed?: boolean;
   is_demo: boolean;
 }
 
@@ -819,6 +820,7 @@ export const daypilotApi = {
       protected: boolean;
       task_id: string | null;
       commitment_id: string | null;
+      completed: boolean;
     }>,
   ) =>
     dpFetch<{ block: TimeBlock }>(`/blocks/${encodeURIComponent(blockId)}`, {

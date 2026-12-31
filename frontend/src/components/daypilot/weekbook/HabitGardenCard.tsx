@@ -200,7 +200,7 @@ export function HabitGardenCard({
                     e.stopPropagation();
                     void handleDeleteHabit(h);
                   }}
-                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer"
+                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-85 transition cursor-pointer"
                   style={{
                     background: 'color-mix(in srgb, var(--color-bg) 82%, transparent)',
                     border: '1px solid var(--color-border)',
