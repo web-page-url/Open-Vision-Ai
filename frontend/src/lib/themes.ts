@@ -13,7 +13,9 @@ export type ThemePresetId =
   | 'matrix-lime'
   | 'graphite-mono'
   | 'studio-light'
-  | 'warm-sand';
+  | 'warm-sand'
+  | 'weekbook-aurora'
+  | 'weekbook-sunrise';
 
 export type ThemePolarity = 'dark' | 'light';
 
@@ -131,7 +133,27 @@ export const THEME_PRESETS: readonly ThemePreset[] = [
     swatches: ['#faf7f2', '#fffdf9', '#d97706'],
     themeColor: '#faf7f2',
   },
+  {
+    id: 'weekbook-aurora',
+    name: 'Weekbook Aurora',
+    tagline: 'Deep alpine night sky, frosted glass & editorial serif',
+    polarity: 'dark',
+    swatches: ['#020b1c', '#081d36', '#22d3ee'],
+    themeColor: '#020b1c',
+  },
+  {
+    id: 'weekbook-sunrise',
+    name: 'Weekbook Sunrise',
+    tagline: 'Misty alpine dawn, airy glass & ocean teal',
+    polarity: 'light',
+    swatches: ['#e8f3fb', '#ffffff', '#0891b2'],
+    themeColor: '#e8f3fb',
+  },
 ] as const;
+
+export function isWeekbookTheme(presetId: ThemePresetId | string | undefined): boolean {
+  return presetId === 'weekbook-aurora' || presetId === 'weekbook-sunrise';
+}
 
 export const VALID_THEME_PRESETS: ReadonlySet<string> = new Set(
   THEME_PRESETS.map((p) => p.id),

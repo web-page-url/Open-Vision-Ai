@@ -56,6 +56,7 @@ from ultron.daypilot.models import (
     TimeBlockUpdate,
     VideoProjectCreate,
     VideoProjectUpdate,
+    WellnessUpdate,
 )
 from ultron.daypilot.notifications import ack_reminder, dispatch_due_jobs
 from ultron.daypilot.repo import (
@@ -722,6 +723,54 @@ def create_habit(req: HabitCreate, request: Request) -> dict[str, Any]:
 def log_habit(req: HabitLogCreate, request: Request) -> dict[str, Any]:
     check_ultron_request(request, json_body=True)
     return {"log": get_daypilot_repo().log_habit(req).model_dump()}
+
+
+@daypilot_router.delete("/habits/{habit_id}/log")
+def delete_habit_log(
+    habit_id: str,
+    request: Request,
+    local_date: str = Query(..., min_length=10, max_length=10),
+) -> dict[str, Any]:
+    check_ultron_request(request)
+    deleted = get_daypilot_repo().delete_habit_log(habit_id, local_date)
+    return {"deleted": deleted, "habit_id": habit_id, "local_date": local_date}
+
+
+@daypilot_router.get("/habits/week")
+def get_habits_week(
+    request: Request,
+    date_str: str | None = Query(default=None, alias="date"),
+) -> dict[str, Any]:
+    check_ultron_request(request)
+    repo = get_daypilot_repo()
+    settings = repo.get_settings()
+    ref_iso = date_str or local_today_str(settings.timezone)
+    try:
+        ref = date.fromisoformat(ref_iso)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid date format") from exc
+    week_start = ref - timedelta(days=ref.weekday())
+    dates = [(week_start + timedelta(days=i)).isoformat() for i in range(7)]
+    week_end = dates[-1]
+    habits = repo.list_habits()
+    logs = repo.list_habit_logs_range(dates[0], week_end)
+    log_map: dict[str, dict[str, str]] = {}
+    for lg in logs:
+        log_map.setdefault(lg.habit_id, {})[lg.local_date] = lg.status
+    return {
+        "week_start": dates[0],
+        "week_end": week_end,
+        "dates": dates,
+        "habits": [h.model_dump() for h in habits],
+        "logs": log_map,
+    }
+
+
+@daypilot_router.patch("/wellness")
+def update_wellness(req: WellnessUpdate, request: Request) -> dict[str, Any]:
+    check_ultron_request(request, json_body=True)
+    checkin = get_daypilot_repo().update_wellness(req)
+    return {"checkin": checkin.model_dump()}
 
 
 @daypilot_router.post("/energy")

@@ -9,6 +9,7 @@ export type CommitmentCategory = 'family' | 'bill' | 'appointment' | 'renewal';
 export type BlockCategory = 'office' | 'youtube' | 'life' | 'commitment' | 'anchor' | 'buffer';
 export type VideoStage = 'idea' | 'research' | 'script' | 'record' | 'edit' | 'qa' | 'published';
 export type HabitLogStatus = 'done' | 'rest' | 'grace' | 'missed';
+export type MoodLevel = 'rough' | 'low' | 'okay' | 'good' | 'great';
 export type GoalArea = 'career' | 'youtube_ai' | 'youtube_ent' | 'health' | 'family' | 'finance' | 'learning';
 
 export interface TimetableTemplateBlock {
@@ -33,6 +34,8 @@ export interface DayPilotSettings {
   chat_retention_days: number;
   heavy_workday_mode: boolean;
   office_mode_active: boolean;
+  display_name?: string;
+  show_scenic_backdrop?: boolean;
   timetable: TimetableTemplateBlock[];
   weekend_timetable?: TimetableTemplateBlock[];
 }
@@ -157,6 +160,16 @@ export interface DailyCheckin {
   evening_review_done: boolean;
   evening_wins: string;
   evening_carry_note: string;
+  hydration_glasses?: number;
+  mood?: MoodLevel | null;
+}
+
+export interface HabitsWeekPayload {
+  week_start: string;
+  week_end: string;
+  dates: string[];
+  habits: Habit[];
+  logs: Record<string, Record<string, HabitLogStatus>>;
 }
 
 export interface RolloverItem {
@@ -251,6 +264,7 @@ export interface Goal {
   metric_target: number;
   target_date: string | null;
   status: 'active' | 'completed' | 'paused';
+  cover_image?: string | null;
   milestones: GoalMilestone[];
   progress_pct: number;
 }
@@ -496,6 +510,7 @@ export const daypilotApi = {
     energy_required?: EnergyLevel;
     estimated_min?: number;
     scheduled_date?: string | null;
+    goal_id?: string | null;
   }) => dpFetch<{ task: Task }>('/tasks', { method: 'POST', body: JSON.stringify(body) }),
 
   updateTask: (
@@ -566,6 +581,29 @@ export const daypilotApi = {
       body: JSON.stringify({ habit_id, local_date, status }),
     }),
 
+  deleteHabitLog: (habit_id: string, local_date: string) =>
+    dpFetch<{ deleted: boolean; habit_id: string; local_date: string }>(
+      `/habits/${encodeURIComponent(habit_id)}/log?local_date=${encodeURIComponent(local_date)}`,
+      { method: 'DELETE' },
+    ),
+
+  getHabitsWeek: (date?: string) =>
+    dpFetch<HabitsWeekPayload>(
+      date ? `/habits/week?date=${encodeURIComponent(date)}` : '/habits/week',
+    ),
+
+  updateWellness: (body: {
+    local_date?: string;
+    hydration_glasses?: number;
+    hydration_delta?: number;
+    mood?: MoodLevel | null;
+    clear_mood?: boolean;
+  }) =>
+    dpFetch<{ checkin: DailyCheckin }>('/wellness', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
   createHabit: (title: string, target_min = 15) =>
     dpFetch<{ habit: Habit }>('/habits', {
       method: 'POST',
@@ -624,6 +662,8 @@ export const daypilotApi = {
     title: string;
     metric_label?: string;
     metric_target?: number;
+    target_date?: string | null;
+    cover_image?: string | null;
     milestones?: string[];
   }) => dpFetch<{ goal: Goal }>('/goals', { method: 'POST', body: JSON.stringify(body) }),
 
@@ -635,7 +675,9 @@ export const daypilotApi = {
 
   updateGoal: (
     goalId: string,
-    patch: Partial<Pick<Goal, 'title' | 'metric_current' | 'metric_target' | 'target_date' | 'status'>>,
+    patch: Partial<
+      Pick<Goal, 'title' | 'metric_current' | 'metric_target' | 'target_date' | 'status' | 'cover_image'>
+    >,
   ) =>
     dpFetch<{ goal: Goal }>(`/goals/${encodeURIComponent(goalId)}`, {
       method: 'PATCH',

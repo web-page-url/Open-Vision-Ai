@@ -36,6 +36,10 @@ import { QuickCaptureModal } from '../components/daypilot/QuickCaptureModal';
 import { EveningDebriefModal } from '../components/daypilot/EveningDebriefModal';
 import { ThemeSwitcher } from '../components/ThemeSwitcher';
 import { useScreenContextStore } from '../lib/screenContextStore';
+import { useAppStore } from '../lib/store';
+import { isWeekbookTheme } from '../lib/themes';
+import { ClockDialWidget } from '../components/daypilot/weekbook/ClockDialWidget';
+import { VoiceSetupWizard } from '../components/daypilot/weekbook/VoiceSetupWizard';
 
 type TabKey = 'today' | 'calendar' | 'youtube' | 'goals' | 'insights' | 'settings';
 
@@ -99,8 +103,30 @@ export function DayPilotPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [debriefOpen, setDebriefOpen] = useState(false);
+  const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const [aiExternalPrompt, setAiExternalPrompt] = useState<string | null>(null);
   const [startingFocus, setStartingFocus] = useState(false);
+  const themePreset = useAppStore((s) => s.settings.themePreset);
+  const weekbookActive = isWeekbookTheme(themePreset);
+  const showScenicBackdrop =
+    weekbookActive && (todayData?.settings.show_scenic_backdrop ?? true);
+  const isSunrise = themePreset === 'weekbook-sunrise';
+  const greetingTime = (() => {
+    const h = new Date().getHours();
+    return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  })();
+  const greetingDateLabel = useMemo(() => {
+    const d = new Date(`${selectedDate}T12:00:00`);
+    return Number.isNaN(d.getTime())
+      ? selectedDate
+      : d.toLocaleDateString('en-US', {
+          weekday: 'long',
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric',
+        });
+  }, [selectedDate]);
+  const displayName = (todayData?.settings.display_name || '').trim() || 'there';
 
   const loadToday = useCallback(async (targetDate?: string) => {
     const dt = targetDate ?? selectedDate;
@@ -277,7 +303,31 @@ export function DayPilotPage() {
   const showHeroAndAi = (activeTab === 'today' || activeTab === 'calendar') && Boolean(todayData);
 
   return (
-    <div className="h-full overflow-y-auto px-4 sm:px-6 py-5 space-y-4">
+    <div className="h-full overflow-y-auto relative">
+      {showScenicBackdrop && (
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 h-[440px] overflow-hidden select-none"
+          aria-hidden="true"
+        >
+          <img
+            src={isSunrise ? '/weekbook/hero-alpine-sunrise.webp' : '/weekbook/hero-aurora-night.webp'}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover object-top"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background: isSunrise
+                ? 'linear-gradient(to bottom, rgba(232,243,251,0.58) 0%, rgba(232,243,251,0.18) 38%, var(--color-bg) 96%)'
+                : 'linear-gradient(to bottom, rgba(2,11,28,0.48) 0%, rgba(2,11,28,0.16) 38%, var(--color-bg) 96%)',
+            }}
+          />
+        </div>
+      )}
+
+      <div className="relative z-10 px-4 sm:px-6 py-5 space-y-4">
       <style>{`
         .dp-hero-card {
           background: linear-gradient(135deg, color-mix(in srgb, var(--color-accent) 12%, var(--color-bg-secondary)), var(--color-bg-secondary));
@@ -394,6 +444,34 @@ export function DayPilotPage() {
       {/* Live Momentum Hero Banner + 7-Day Mini-Calendar Strip + AI Omnibar */}
       {showHeroAndAi && todayData && (
         <div className="space-y-3">
+          {weekbookActive && (
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-1 pb-1">
+              <div className="min-w-0 flex-1">
+                <p
+                  className="text-[10px] font-semibold uppercase tracking-[0.22em]"
+                  style={{ color: 'var(--color-text-secondary)' }}
+                >
+                  {greetingDateLabel}
+                </p>
+                <h2
+                  className="mt-1 font-editorial text-[clamp(1.75rem,3.6vw,2.75rem)] font-medium leading-[1.08]"
+                  style={{ color: 'var(--color-text)' }}
+                >
+                  {greetingTime},{' '}
+                  <em className="italic" style={{ color: 'var(--color-accent)' }}>
+                    {displayName}.
+                  </em>
+                </h2>
+              </div>
+              <div className="hidden md:block">
+                <ClockDialWidget
+                  selectedDate={selectedDate}
+                  blocks={todayData.blocks}
+                  tasks={todayData.tasks}
+                />
+              </div>
+            </div>
+          )}
           <div className="dp-hero-card rounded-2xl p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
             {/* Progress Ring + Metric */}
             <div className="lg:col-span-3 flex items-center gap-3.5">
@@ -525,13 +603,27 @@ export function DayPilotPage() {
               Fresh workspace! Load a removable sample weekday schedule (06:15–22:30, Top-3, Dual YouTube) or press <strong>Ctrl+Shift+K</strong> to add your first task.
             </span>
           </div>
-          <button
-            onClick={handleLoadDemo}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
-            style={{ background: 'var(--color-accent)', color: '#fff' }}
-          >
-            Load Sample Day
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setVoiceSetupOpen(true)}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+              style={{
+                background: 'var(--color-bg)',
+                color: 'var(--color-text)',
+                border: '1px solid var(--color-border)',
+              }}
+            >
+              Set up by voice
+            </button>
+            <button
+              onClick={handleLoadDemo}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+              style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
+            >
+              Load Sample Day
+            </button>
+          </div>
         </div>
       )}
 
@@ -591,7 +683,10 @@ export function DayPilotPage() {
       ) : activeTab === 'insights' ? (
         <InsightsPanel />
       ) : (
-        <DayPilotSettings onChanged={() => void loadToday()} />
+        <DayPilotSettings
+          onChanged={() => void loadToday()}
+          onOpenVoiceSetup={() => setVoiceSetupOpen(true)}
+        />
       )}
 
       <QuickCaptureModal
@@ -606,6 +701,13 @@ export function DayPilotPage() {
         onClose={() => setDebriefOpen(false)}
         onCompleted={() => void loadToday()}
       />
+      <VoiceSetupWizard
+        open={voiceSetupOpen}
+        initialDisplayName={todayData?.settings.display_name ?? ''}
+        onClose={() => setVoiceSetupOpen(false)}
+        onCompleted={() => void loadToday()}
+      />
+      </div>
     </div>
   );
 }

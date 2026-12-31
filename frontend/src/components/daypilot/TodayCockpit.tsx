@@ -29,6 +29,10 @@ import {
   type TodayPayload,
 } from '../../lib/daypilotApi';
 import { FocusTimer } from './FocusTimer';
+import { HydrationCard } from './weekbook/HydrationCard';
+import { MoodCheckinCard } from './weekbook/MoodCheckinCard';
+import { HabitGardenCard } from './weekbook/HabitGardenCard';
+import { WeeklyRoutineMatrix } from './weekbook/WeeklyRoutineMatrix';
 
 type FilterMode = 'all' | 'office' | 'ai_yt' | 'ent_yt' | 'life' | 'commitments';
 
@@ -82,6 +86,7 @@ export function TodayCockpit({
   // Inline postpone reason (no blocking window.prompt)
   const [postponeTask, setPostponeTask] = useState<Task | null>(null);
   const [postponeReason, setPostponeReason] = useState('');
+  const [routineNonce, setRoutineNonce] = useState(0);
 
   // Fix C6: keep controlled check-in inputs synced when data.checkin / local_date updates
   useEffect(() => {
@@ -329,6 +334,40 @@ export function TodayCockpit({
 
   return (
     <div className="space-y-4">
+      {/* Daily Rhythm & Wellness Row (Weekbook Integration) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-3">
+        <div className="xl:col-span-3">
+          <HydrationCard
+            localDate={data.local_date}
+            initialGlasses={data.checkin.hydration_glasses ?? 0}
+          />
+        </div>
+        <div className="xl:col-span-3">
+          <MoodCheckinCard
+            localDate={data.local_date}
+            initialMood={data.checkin.mood ?? null}
+          />
+        </div>
+        <div className="xl:col-span-3">
+          <HabitGardenCard
+            localDate={data.local_date}
+            habits={data.habits}
+            habitLogsToday={data.habit_logs_today}
+            onChanged={() => {
+              setRoutineNonce((n) => n + 1);
+              onRefresh();
+            }}
+          />
+        </div>
+        <div className="xl:col-span-3">
+          <WeeklyRoutineMatrix
+            selectedDate={data.local_date}
+            refreshNonce={routineNonce}
+            onChanged={onRefresh}
+          />
+        </div>
+      </div>
+
       {/* Top Status & Mode Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">

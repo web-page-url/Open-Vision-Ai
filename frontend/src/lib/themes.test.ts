@@ -4,6 +4,7 @@ import {
   VALID_THEME_PRESETS,
   applyThemeToDocument,
   getThemePreset,
+  isWeekbookTheme,
   resolveEffectiveTheme,
   sanitizeThemePreset,
   subscribeSystemTheme,
@@ -12,9 +13,9 @@ import {
 } from './themes';
 
 describe('theme preset registry & resolution', () => {
-  it('registers system plus all 12 curated presets with unique ids', () => {
-    expect(THEME_PRESETS).toHaveLength(13);
-    expect(VALID_THEME_PRESETS.size).toBe(13);
+  it('registers system plus all 14 curated presets with unique ids', () => {
+    expect(THEME_PRESETS).toHaveLength(15);
+    expect(VALID_THEME_PRESETS.size).toBe(15);
     expect(THEME_PRESETS.map((p) => p.id)).toEqual([
       'system',
       'ultron-obsidian',
@@ -29,7 +30,12 @@ describe('theme preset registry & resolution', () => {
       'graphite-mono',
       'studio-light',
       'warm-sand',
+      'weekbook-aurora',
+      'weekbook-sunrise',
     ]);
+    expect(isWeekbookTheme('weekbook-aurora')).toBe(true);
+    expect(isWeekbookTheme('weekbook-sunrise')).toBe(true);
+    expect(isWeekbookTheme('ultron-obsidian')).toBe(false);
   });
 
   it('sanitizes unknown or corrupt themePreset values to system', () => {
@@ -50,6 +56,16 @@ describe('theme preset registry & resolution', () => {
       presetId: 'warm-sand',
       polarity: 'light',
       themeColor: '#faf7f2',
+    });
+    expect(resolveEffectiveTheme('light', 'weekbook-aurora', false)).toEqual({
+      presetId: 'weekbook-aurora',
+      polarity: 'dark',
+      themeColor: '#020b1c',
+    });
+    expect(resolveEffectiveTheme('dark', 'weekbook-sunrise', true)).toEqual({
+      presetId: 'weekbook-sunrise',
+      polarity: 'light',
+      themeColor: '#e8f3fb',
     });
   });
 

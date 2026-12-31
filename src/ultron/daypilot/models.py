@@ -79,6 +79,8 @@ class DayPilotSettings(BaseModel):
     chat_retention_days: int = Field(default=30, ge=1, le=365)
     heavy_workday_mode: bool = False
     office_mode_active: bool = False
+    display_name: str = ""
+    show_scenic_backdrop: bool = True
     timetable: list[TimetableTemplateBlock] = Field(default_factory=list)
     weekend_timetable: list[TimetableTemplateBlock] = Field(default_factory=list)
 
@@ -101,6 +103,8 @@ class DayPilotSettingsUpdate(BaseModel):
     chat_retention_days: int | None = Field(default=None, ge=1, le=365)
     heavy_workday_mode: bool | None = None
     office_mode_active: bool | None = None
+    display_name: str | None = Field(default=None, max_length=60)
+    show_scenic_backdrop: bool | None = None
     timetable: list[TimetableTemplateBlock] | None = None
     weekend_timetable: list[TimetableTemplateBlock] | None = None
 
@@ -439,6 +443,7 @@ class Goal(BaseModel):
     metric_target: float = 1.0
     target_date: str | None = None
     status: Literal["active", "completed", "paused"] = "active"
+    cover_image: str | None = None
     is_demo: bool = False
     milestones: list[GoalMilestone] = Field(default_factory=list)
     progress_pct: int = 0
@@ -451,6 +456,7 @@ class GoalCreate(BaseModel):
     metric_current: float = 0.0
     metric_target: float = Field(default=1.0, gt=0)
     target_date: str | None = None
+    cover_image: str | None = None
     milestones: list[str] = Field(default_factory=list)
 
 
@@ -461,6 +467,7 @@ class GoalUpdate(BaseModel):
     metric_target: float | None = Field(default=None, gt=0)
     target_date: str | None = None
     status: Literal["active", "completed", "paused"] | None = None
+    cover_image: str | None = None
 
 
 class LearningItem(BaseModel):
@@ -535,6 +542,9 @@ class EnergyLog(BaseModel):
     notes: str = ""
 
 
+MoodLevel = Literal["rough", "low", "okay", "good", "great"]
+
+
 class DailyCheckin(BaseModel):
     local_date: str
     main_outcome: str = ""
@@ -546,6 +556,16 @@ class DailyCheckin(BaseModel):
     evening_review_done: bool = False
     evening_wins: str = ""
     evening_carry_note: str = ""
+    hydration_glasses: int = Field(default=0, ge=0, le=16)
+    mood: MoodLevel | None = None
+
+
+class WellnessUpdate(BaseModel):
+    local_date: str | None = None
+    hydration_glasses: int | None = Field(default=None, ge=0, le=16)
+    hydration_delta: int | None = Field(default=None, ge=-16, le=16)
+    mood: MoodLevel | None = None
+    clear_mood: bool = False
 
 
 class PendingAction(BaseModel):

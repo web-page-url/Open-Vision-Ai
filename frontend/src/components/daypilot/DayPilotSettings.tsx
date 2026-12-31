@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bell, Calendar, Database, Download, Lock, Palette, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react';
+import { Bell, Calendar, Database, Download, Lock, Mic, Palette, Plus, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ThemeSwitcher } from '../ThemeSwitcher';
 import { LocalModelSelector } from '../LocalModelSelector';
@@ -19,9 +19,10 @@ import {
 
 interface DayPilotSettingsProps {
   onChanged: () => void;
+  onOpenVoiceSetup?: () => void;
 }
 
-export function DayPilotSettings({ onChanged }: DayPilotSettingsProps) {
+export function DayPilotSettings({ onChanged, onOpenVoiceSetup }: DayPilotSettingsProps) {
   const [settings, setSettings] = useState<DPSettings | null>(null);
   const [sleep, setSleep] = useState<SleepEvaluation | null>(null);
   const [backups, setBackups] = useState<BackupLog[]>([]);
@@ -153,6 +154,61 @@ export function DayPilotSettings({ onChanged }: DayPilotSettingsProps) {
           </div>
         </div>
         <ThemeSwitcher variant="grid" onSelect={() => toast.success('Theme updated')} />
+
+        {/* Weekbook Personalization & Voice Setup */}
+        <div
+          className="mt-3 pt-3 flex flex-wrap items-end justify-between gap-3"
+          style={{ borderTop: '1px solid var(--color-border)' }}
+        >
+          <div className="flex flex-wrap items-end gap-3 flex-1 min-w-[220px]">
+            <label className="space-y-1 text-xs">
+              <span style={{ color: 'var(--color-text-secondary)' }}>Greeting Name</span>
+              <input
+                type="text"
+                maxLength={60}
+                placeholder="e.g. Anubhav"
+                value={settings.display_name ?? ''}
+                onChange={(e) => setSettings({ ...settings, display_name: e.target.value })}
+                onBlur={() => void savePatch({ display_name: settings.display_name ?? '' })}
+                className="block w-44 px-2.5 py-1.5 rounded-lg text-xs"
+                style={{
+                  background: 'var(--color-bg)',
+                  color: 'var(--color-text)',
+                  border: '1px solid var(--color-border)',
+                }}
+              />
+            </label>
+
+            <label className="inline-flex items-center gap-2 text-xs pb-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.show_scenic_backdrop ?? true}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setSettings({ ...settings, show_scenic_backdrop: next });
+                  void savePatch({ show_scenic_backdrop: next });
+                }}
+              />
+              <span style={{ color: 'var(--color-text)' }}>
+                Show Weekbook scenic hero backdrop
+              </span>
+            </label>
+          </div>
+
+          {onOpenVoiceSetup && (
+            <button
+              type="button"
+              onClick={onOpenVoiceSetup}
+              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+              style={{
+                background: 'var(--color-accent)',
+                color: 'var(--color-on-accent)',
+              }}
+            >
+              <Mic size={13} /> Set up by voice
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">

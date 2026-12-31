@@ -2395,6 +2395,60 @@ _MORNING_BRIEF_RE = re.compile(
     r"^(?:good\s+morning|(?:give\s+me\s+|read\s+|what'?s\s+)?(?:my\s+)?(?:morning\s+brief(?:ing)?|daily\s+brief(?:ing)?))[.?!]*$",
     re.I,
 )
+_WATER_LOG_RE = re.compile(
+    r"^(?:i\s+)?(?:drank|drink|had|log|add)\s+(\d+|a|one|two|three|four|five|six|seven|eight)?\s*glass(?:es)?\s+of\s+water[.?!]*$",
+    re.I,
+)
+_MOOD_LOG_RE = re.compile(
+    r"^(?:i(?:'m|\s+am)?\s+feeling|i\s+feel|check[\s-]?in\s+as|my\s+mood\s+is)\s+(rough|low|okay|good|great)(?:\s+today)?[.?!]*$",
+    re.I,
+)
+_WORD_NUMS = {
+    "a": 1,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+}
+
+
+def _handle_wellness_voice(text: str) -> str | None:
+    """Zero-LLM voice fast-path for DayPilot hydration and mood check-in."""
+    m_water = _WATER_LOG_RE.fullmatch(text)
+    if m_water:
+        raw_n = (m_water.group(1) or "1").lower()
+        n = _WORD_NUMS.get(raw_n) or (int(raw_n) if raw_n.isdigit() else 1)
+        try:
+            from ultron.daypilot.models import WellnessUpdate
+            from ultron.daypilot.repo import get_daypilot_repo
+
+            ck = get_daypilot_repo().update_wellness(WellnessUpdate(hydration_delta=n))
+            plural = "glass" if n == 1 else "glasses"
+            return (
+                f"Logged +{n} {plural} of water "
+                f"({ck.hydration_glasses} of 8 today)."
+            )
+        except Exception as exc:
+            logger.debug("Hydration voice fast-path skipped: %s", exc)
+            return None
+
+    m_mood = _MOOD_LOG_RE.fullmatch(text)
+    if m_mood:
+        mood = m_mood.group(1).lower()
+        try:
+            from ultron.daypilot.models import WellnessUpdate
+            from ultron.daypilot.repo import get_daypilot_repo
+
+            get_daypilot_repo().update_wellness(WellnessUpdate(mood=mood))  # type: ignore[arg-type]
+            return f"Checked in as {mood} today."
+        except Exception as exc:
+            logger.debug("Mood voice fast-path skipped: %s", exc)
+            return None
+    return None
 
 
 def _handle_morning_brief_voice(text: str) -> str | None:
@@ -2471,6 +2525,9 @@ def _instant(conv: str, said: str) -> str | None:
     morning_voice = _handle_morning_brief_voice(text)
     if morning_voice is not None:
         return morning_voice
+    wellness_voice = _handle_wellness_voice(text)
+    if wellness_voice is not None:
+        return wellness_voice
     for p_re, p_kind in _PROTOCOL_PATTERNS:
         if p_re.fullmatch(text):
             return _run_protocol(conv, p_kind)

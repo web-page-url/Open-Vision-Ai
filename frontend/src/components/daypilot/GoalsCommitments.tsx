@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BookOpen, CalendarHeart, CheckCircle2, Circle, Compass, Plus, Target, Trash2 } from 'lucide-react';
+import { BookOpen, CalendarHeart, CheckCircle2, Circle, Compass, LayoutGrid, ListChecks, Plus, Target, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   daypilotApi,
@@ -9,6 +9,9 @@ import {
   type GoalArea,
   type LearningItem,
 } from '../../lib/daypilotApi';
+import { useAppStore } from '../../lib/store';
+import { isWeekbookTheme } from '../../lib/themes';
+import { VisionBoard } from './weekbook/VisionBoard';
 
 const AREAS: Array<{ key: GoalArea; label: string }> = [
   { key: 'career', label: 'Career (Generic)' },
@@ -39,6 +42,25 @@ export function GoalsCommitments() {
   const [learnTopic, setLearnTopic] = useState('');
   const [learnSource, setLearnSource] = useState('');
   const [showRollout, setShowRollout] = useState(false);
+  const themePreset = useAppStore((s) => s.settings.themePreset);
+  const [viewMode, setViewMode] = useState<'vision' | 'list'>(() => {
+    try {
+      const saved = localStorage.getItem('daypilot:goals-view');
+      if (saved === 'vision' || saved === 'list') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return isWeekbookTheme(themePreset) ? 'vision' : 'list';
+  });
+
+  const switchView = (mode: 'vision' | 'list') => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem('daypilot:goals-view', mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -119,6 +141,47 @@ export function GoalsCommitments() {
   };
 
   return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          className="inline-flex rounded-full p-1"
+          style={{
+            background: 'var(--color-bg-secondary)',
+            border: '1px solid var(--color-border)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => switchView('vision')}
+            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium cursor-pointer transition"
+            style={{
+              background: viewMode === 'vision' ? 'var(--color-accent)' : 'transparent',
+              color: viewMode === 'vision' ? 'var(--color-on-accent)' : 'var(--color-text-secondary)',
+            }}
+          >
+            <LayoutGrid size={13} /> Vision Board
+          </button>
+          <button
+            type="button"
+            onClick={() => switchView('list')}
+            className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium cursor-pointer transition"
+            style={{
+              background: viewMode === 'list' ? 'var(--color-accent)' : 'transparent',
+              color: viewMode === 'list' ? 'var(--color-on-accent)' : 'var(--color-text-secondary)',
+            }}
+          >
+            <ListChecks size={13} /> Milestones &amp; Commitments
+          </button>
+        </div>
+      </div>
+
+      {viewMode === 'vision' ? (
+        <VisionBoard
+          goals={goals}
+          onRefresh={() => void load()}
+          onSwitchToList={() => switchView('list')}
+        />
+      ) : (
     <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
       {/* Left: Milestone-Strict Goals */}
       <div className="xl:col-span-7 space-y-4">
@@ -530,6 +593,8 @@ export function GoalsCommitments() {
           )}
         </div>
       </div>
+    </div>
+      )}
     </div>
   );
 }

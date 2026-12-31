@@ -64,6 +64,7 @@ from ultron.daypilot.models import (
     VideoProject,
     VideoProjectCreate,
     VideoProjectUpdate,
+    WellnessUpdate,
 )
 from ultron.daypilot.schedule import (
     DEFAULT_WEEKDAY_TIMETABLE,
@@ -190,9 +191,15 @@ class DayPilotRepo(Protocol):
         is_demo: bool = False,
     ) -> Habit: ...
     def list_habit_logs(self, user_id: str = DEFAULT_USER_ID) -> list[HabitLog]: ...
+    def list_habit_logs_range(
+        self, start_date: str, end_date: str, user_id: str = DEFAULT_USER_ID
+    ) -> list[HabitLog]: ...
     def log_habit(
         self, data: HabitLogCreate, user_id: str = DEFAULT_USER_ID
     ) -> HabitLog: ...
+    def delete_habit_log(
+        self, habit_id: str, local_date: str, user_id: str = DEFAULT_USER_ID
+    ) -> bool: ...
     def list_energy_logs(self, user_id: str = DEFAULT_USER_ID) -> list[EnergyLog]: ...
     def upsert_energy_log(
         self, data: EnergyLog, user_id: str = DEFAULT_USER_ID
@@ -202,6 +209,9 @@ class DayPilotRepo(Protocol):
     ) -> DailyCheckin: ...
     def upsert_checkin(
         self, data: DailyCheckin, user_id: str = DEFAULT_USER_ID
+    ) -> DailyCheckin: ...
+    def update_wellness(
+        self, patch: WellnessUpdate, user_id: str = DEFAULT_USER_ID
     ) -> DailyCheckin: ...
     def create_pending_action(
         self,
@@ -543,6 +553,34 @@ class SQLiteDayPilotRepo:
                 conn.execute(
                     "ALTER TABLE dp_settings ADD COLUMN weekend_timetable_json TEXT NOT NULL DEFAULT '[]'"
                 )
+            if "display_name" not in settings_cols:
+                conn.execute(
+                    "ALTER TABLE dp_settings ADD COLUMN display_name TEXT NOT NULL DEFAULT ''"
+                )
+            if "show_scenic_backdrop" not in settings_cols:
+                conn.execute(
+                    "ALTER TABLE dp_settings ADD COLUMN show_scenic_backdrop INTEGER NOT NULL DEFAULT 1"
+                )
+            checkin_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(dp_daily_checkins)").fetchall()
+            }
+            if "hydration_glasses" not in checkin_cols:
+                conn.execute(
+                    "ALTER TABLE dp_daily_checkins ADD COLUMN hydration_glasses INTEGER NOT NULL DEFAULT 0"
+                )
+            if "mood" not in checkin_cols:
+                conn.execute(
+                    "ALTER TABLE dp_daily_checkins ADD COLUMN mood TEXT DEFAULT NULL"
+                )
+            goal_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(dp_goals)").fetchall()
+            }
+            if "cover_image" not in goal_cols:
+                conn.execute(
+                    "ALTER TABLE dp_goals ADD COLUMN cover_image TEXT DEFAULT NULL"
+                )
             block_cols = {
                 r["name"]
                 for r in conn.execute("PRAGMA table_info(dp_time_blocks)").fetchall()
@@ -629,6 +667,12 @@ class SQLiteDayPilotRepo:
             chat_retention_days=row["chat_retention_days"],
             heavy_workday_mode=bool(row["heavy_workday_mode"]),
             office_mode_active=bool(row["office_mode_active"]),
+            display_name=row["display_name"] if "display_name" in row.keys() else "",
+            show_scenic_backdrop=(
+                bool(row["show_scenic_backdrop"])
+                if "show_scenic_backdrop" in row.keys()
+                else True
+            ),
             timetable=[TimetableTemplateBlock(**b) for b in raw_tt],
             weekend_timetable=[TimetableTemplateBlock(**b) for b in raw_wknd],
         )
@@ -645,7 +689,8 @@ class SQLiteDayPilotRepo:
                     timezone=?, bedtime_hhmm=?, wake_hhmm=?, sleep_target_min=?,
                     creator_ceiling_min=?, quiet_start_hhmm=?, quiet_end_hhmm=?,
                     ai_mode=?, allow_cloud_career_context=?, chat_retention_days=?,
-                    heavy_workday_mode=?, office_mode_active=?, timetable_json=?,
+                    heavy_workday_mode=?, office_mode_active=?, display_name=?,
+                    show_scenic_backdrop=?, timetable_json=?,
                     weekend_timetable_json=?
                 WHERE user_id=?
                 """,
@@ -662,6 +707,8 @@ class SQLiteDayPilotRepo:
                     updated.chat_retention_days,
                     int(updated.heavy_workday_mode),
                     int(updated.office_mode_active),
+                    updated.display_name.strip(),
+                    int(updated.show_scenic_backdrop),
                     json.dumps([b.model_dump() for b in updated.timetable]),
                     json.dumps([b.model_dump() for b in updated.weekend_timetable]),
                     user_id,
@@ -1827,6 +1874,9 @@ class SQLiteDayPilotRepo:
                         metric_target=r["metric_target"],
                         target_date=r["target_date"],
                         status=r["status"],
+                        cover_image=(
+                            r["cover_image"] if "cover_image" in r.keys() else None
+                        ),
                         is_demo=bool(r["is_demo"]),
                         milestones=milestones,
                         progress_pct=pct,
@@ -1843,8 +1893,8 @@ class SQLiteDayPilotRepo:
                 """
                 INSERT INTO dp_goals(
                     id, user_id, area, title, metric_label, metric_current,
-                    metric_target, target_date, status, is_demo
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+                    metric_target, target_date, status, cover_image, is_demo
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
                 """,
                 (
                     gid,
@@ -1855,6 +1905,7 @@ class SQLiteDayPilotRepo:
                     data.metric_current,
                     data.metric_target,
                     data.target_date,
+                    data.cover_image,
                     int(is_demo),
                 ),
             )
@@ -1897,7 +1948,8 @@ class SQLiteDayPilotRepo:
                 conn.execute(
                     """
                     UPDATE dp_goals SET
-                        title=?, metric_current=?, metric_target=?, target_date=?, status=?
+                        title=?, metric_current=?, metric_target=?, target_date=?,
+                        status=?, cover_image=?
                     WHERE id=? AND user_id=?
                     """,
                     (
@@ -1914,6 +1966,9 @@ class SQLiteDayPilotRepo:
                         if patch.target_date is not None
                         else current.target_date,
                         patch.status or current.status,
+                        patch.cover_image
+                        if patch.cover_image is not None
+                        else current.cover_image,
                         goal_id,
                         user_id,
                     ),
@@ -2119,6 +2174,45 @@ class SQLiteDayPilotRepo:
             status=r["status"],
         )
 
+    def delete_habit_log(
+        self, habit_id: str, local_date: str, user_id: str = DEFAULT_USER_ID
+    ) -> bool:
+        with self._conn() as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM dp_habit_logs
+                WHERE habit_id = ? AND local_date = ?
+                  AND habit_id IN (SELECT id FROM dp_habits WHERE user_id = ?)
+                """,
+                (habit_id, local_date, user_id),
+            )
+            return cur.rowcount > 0
+
+    def list_habit_logs_range(
+        self, start_date: str, end_date: str, user_id: str = DEFAULT_USER_ID
+    ) -> list[HabitLog]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT hl.* FROM dp_habit_logs hl
+                JOIN dp_habits h ON h.id = hl.habit_id
+                WHERE h.user_id = ?
+                  AND hl.local_date >= ?
+                  AND hl.local_date <= ?
+                ORDER BY hl.local_date ASC
+                """,
+                (user_id, start_date, end_date),
+            ).fetchall()
+        return [
+            HabitLog(
+                id=r["id"],
+                habit_id=r["habit_id"],
+                local_date=r["local_date"],
+                status=r["status"],
+            )
+            for r in rows
+        ]
+
     def list_energy_logs(self, user_id: str = DEFAULT_USER_ID) -> list[EnergyLog]:
         with self._conn() as conn:
             rows = conn.execute(
@@ -2205,6 +2299,12 @@ class SQLiteDayPilotRepo:
             evening_review_done=bool(r["evening_review_done"]),
             evening_wins=r["evening_wins"],
             evening_carry_note=r["evening_carry_note"],
+            hydration_glasses=(
+                int(r["hydration_glasses"] or 0)
+                if "hydration_glasses" in r.keys()
+                else 0
+            ),
+            mood=r["mood"] if "mood" in r.keys() else None,
         )
 
     def upsert_checkin(
@@ -2216,8 +2316,9 @@ class SQLiteDayPilotRepo:
                 INSERT INTO dp_daily_checkins(
                     user_id, local_date, main_outcome, why, definition_of_done,
                     likely_obstacle, if_then_plan, office_shutdown_done,
-                    evening_review_done, evening_wins, evening_carry_note
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    evening_review_done, evening_wins, evening_carry_note,
+                    hydration_glasses, mood
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, local_date) DO UPDATE SET
                     main_outcome=excluded.main_outcome,
                     why=excluded.why,
@@ -2227,7 +2328,9 @@ class SQLiteDayPilotRepo:
                     office_shutdown_done=excluded.office_shutdown_done,
                     evening_review_done=excluded.evening_review_done,
                     evening_wins=excluded.evening_wins,
-                    evening_carry_note=excluded.evening_carry_note
+                    evening_carry_note=excluded.evening_carry_note,
+                    hydration_glasses=excluded.hydration_glasses,
+                    mood=excluded.mood
                 """,
                 (
                     user_id,
@@ -2241,9 +2344,45 @@ class SQLiteDayPilotRepo:
                     int(data.evening_review_done),
                     data.evening_wins,
                     data.evening_carry_note,
+                    max(0, min(16, int(data.hydration_glasses))),
+                    data.mood,
                 ),
             )
         return data
+
+    def update_wellness(
+        self, patch: WellnessUpdate, user_id: str = DEFAULT_USER_ID
+    ) -> DailyCheckin:
+        settings = self.get_settings(user_id)
+        local_date = patch.local_date or local_today_str(settings.timezone)
+        with self._lock:
+            current = self.get_checkin(local_date, user_id)
+            hydration = current.hydration_glasses
+            if patch.hydration_glasses is not None:
+                hydration = patch.hydration_glasses
+            elif patch.hydration_delta is not None:
+                hydration = hydration + patch.hydration_delta
+            hydration = max(0, min(16, int(hydration)))
+
+            mood = current.mood
+            if patch.clear_mood:
+                mood = None
+            elif patch.mood is not None:
+                mood = patch.mood
+
+            with self._conn() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO dp_daily_checkins(
+                        user_id, local_date, hydration_glasses, mood
+                    ) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(user_id, local_date) DO UPDATE SET
+                        hydration_glasses=excluded.hydration_glasses,
+                        mood=excluded.mood
+                    """,
+                    (user_id, local_date, hydration, mood),
+                )
+            return self.get_checkin(local_date, user_id)
 
     def list_checkins(self, user_id: str = DEFAULT_USER_ID) -> list[DailyCheckin]:
         with self._conn() as conn:
@@ -2263,6 +2402,12 @@ class SQLiteDayPilotRepo:
                 evening_review_done=bool(r["evening_review_done"]),
                 evening_wins=r["evening_wins"],
                 evening_carry_note=r["evening_carry_note"],
+                hydration_glasses=(
+                    int(r["hydration_glasses"] or 0)
+                    if "hydration_glasses" in r.keys()
+                    else 0
+                ),
+                mood=r["mood"] if "mood" in r.keys() else None,
             )
             for r in rows
         ]
