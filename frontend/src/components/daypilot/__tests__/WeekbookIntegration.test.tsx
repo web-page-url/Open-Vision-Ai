@@ -10,6 +10,8 @@ import {
   ScheduledWeekChartView,
   formatMinutesCompact,
 } from '../weekbook/ScheduledWeekChart';
+import { WeeklyAgendaView } from '../weekbook/WeeklyAgendaView';
+import { GentleNudgeBannerView } from '../weekbook/GentleNudgeBanner';
 
 describe('Plan 23 Weekbook integration widgets SSR', () => {
   it('renders ClockDialWidget with next and later labels', () => {
@@ -140,5 +142,92 @@ describe('Plan 23 Weekbook integration widgets SSR', () => {
     expect(html).toContain('Time by area');
     expect(html).toContain('YouTube &amp; Creative');
     expect(html).toContain('2h');
+  });
+
+  it('renders WeeklyAgendaView with 7-day cards, Next free slot, and Add task', () => {
+    const html = renderToStaticMarkup(
+      <WeeklyAgendaView
+        todayDate="2026-12-28"
+        selectedDate="2026-12-28"
+        onSelectDate={vi.fn()}
+        onDataChanged={vi.fn()}
+        days={[
+          {
+            local_date: '2026-12-28',
+            blocks: [
+              {
+                id: 'b1',
+                local_date: '2026-12-28',
+                start_min: 9 * 60,
+                end_min: 10 * 60,
+                category: 'office',
+                title: 'Standup',
+                protected: false,
+                task_id: null,
+                commitment_id: null,
+                is_demo: false,
+              },
+            ],
+            tasks: [
+              {
+                id: 't1',
+                title: 'Record AI demo',
+                notes: '',
+                pillar: 'youtube',
+                career_restricted: false,
+                priority_tier: 'frog',
+                is_frog: true,
+                status: 'todo',
+                energy_required: 'high',
+                estimated_min: 30,
+                actual_min: 0,
+                scheduled_date: '2026-12-28',
+                due_at: null,
+                waiting_on: null,
+                postpone_count: 0,
+                delay_reason: null,
+                video_project_id: null,
+                goal_id: null,
+                is_demo: false,
+                created_at: '2026-12-28T00:00:00Z',
+                updated_at: '2026-12-28T00:00:00Z',
+              },
+            ],
+            commitments: [],
+            video_deadlines: [],
+            milestones: [],
+            free_slots: [{ start_min: 11 * 60, end_min: 12 * 60, label: '11:00–12:00' }],
+            stats: { blocks_count: 1, tasks_total: 1, tasks_done: 0, commitments_pending: 0 },
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain('Standup');
+    expect(html).toContain('Record AI demo');
+    expect(html).toContain('Next free slot');
+    expect(html).toContain('Add task');
+  });
+
+  it('renders GentleNudgeBannerView for hydration with +1 Glass, Snooze, and Got it', () => {
+    const html = renderToStaticMarkup(
+      <GentleNudgeBannerView
+        nudge={{
+          id: 'brief_hydration_2026-12-28',
+          kind: 'hydration',
+          ref_key: '2026-12-28',
+          persona_id: 'jarvis',
+          spoken_text: 'Quick hydration check: grab a glass of water.',
+          summary_md: '**Hydration Check**',
+        }}
+        busy={false}
+        onAck={vi.fn()}
+        onSnooze={vi.fn()}
+        onLogWater={vi.fn()}
+      />,
+    );
+    expect(html).toContain('Hydration check');
+    expect(html).toContain('+1 Glass');
+    expect(html).toContain('Snooze 30m');
+    expect(html).toContain('Got it');
   });
 });

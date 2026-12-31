@@ -217,6 +217,54 @@ def get_due_briefing(
                 ),
             }
 
+        # 4. Gentle sleep wind-down nudge (25 min before bedtime)
+        wd_start = (bedtime_min - 25) % 1440
+        in_wd = (
+            wd_start <= now_min < bedtime_min
+            if wd_start < bedtime_min
+            else (now_min >= wd_start or now_min < bedtime_min)
+        )
+        if in_wd and not _already_handled(conn, user_id, "wind_down", today, now_utc):
+            mins_left = (bedtime_min - now_min) % 1440
+            spoken = _cap_words(
+                f"Gentle wind-down check, {addr}: bedtime is in {mins_left} minutes. "
+                "Wrap up screens to protect your sleep target."
+            )
+            return {
+                "id": f"brief_wind_down_{today}",
+                "kind": "wind_down",
+                "ref_key": today,
+                "persona_id": pid,
+                "spoken_text": spoken,
+                "summary_md": (
+                    f"**Sleep Wind-Down ({today}):** Bedtime in {mins_left}m "
+                    f"({settings.bedtime_hhmm})."
+                ),
+            }
+
+        # 5. Afternoon hydration nudge (13:00-17:00 if < 4 glasses logged)
+        if 780 <= now_min < 1020 and not _already_handled(
+            conn, user_id, "hydration", today, now_utc
+        ):
+            checkin = r.get_checkin(today, user_id)
+            if checkin.hydration_glasses < 4:
+                spoken = _cap_words(
+                    f"Quick hydration check, {addr}: you're at "
+                    f"{checkin.hydration_glasses} of 8 glasses today. "
+                    "Grab a glass of water to keep afternoon energy steady."
+                )
+                return {
+                    "id": f"brief_hydration_{today}",
+                    "kind": "hydration",
+                    "ref_key": today,
+                    "persona_id": pid,
+                    "spoken_text": spoken,
+                    "summary_md": (
+                        f"**Hydration Nudge ({today}):** "
+                        f"{checkin.hydration_glasses}/8 glasses logged."
+                    ),
+                }
+
     return None
 
 
@@ -238,13 +286,20 @@ def ack_briefing(
 
     # Infer kind/ref_key from deterministic briefing_id if omitted
     if not kind or not ref_key:
-        parts = briefing_id.split("_", 2)
-        if len(parts) == 3 and parts[0] == "brief":
-            kind = kind or ("sprint_end" if parts[1] == "sprint" else parts[1])
-            ref_key = ref_key or parts[2]
+        if briefing_id.startswith("brief_wind_down_"):
+            kind = kind or "wind_down"
+            ref_key = ref_key or briefing_id[len("brief_wind_down_") :]
+        elif briefing_id.startswith("brief_sprint_"):
+            kind = kind or "sprint_end"
+            ref_key = ref_key or briefing_id[len("brief_sprint_") :]
         else:
-            kind = kind or "morning"
-            ref_key = ref_key or briefing_id
+            parts = briefing_id.split("_", 2)
+            if len(parts) == 3 and parts[0] == "brief":
+                kind = kind or parts[1]
+                ref_key = ref_key or parts[2]
+            else:
+                kind = kind or "morning"
+                ref_key = ref_key or briefing_id
 
     ref_now = now_utc or datetime.now(timezone.utc)
     snooze_until = (

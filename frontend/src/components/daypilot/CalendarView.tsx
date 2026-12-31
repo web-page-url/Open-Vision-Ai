@@ -28,8 +28,9 @@ import {
   type Task,
   type TimeBlock,
 } from '../../lib/daypilotApi';
+import { WeeklyAgendaView } from './weekbook/WeeklyAgendaView';
 
-type CalMode = 'month' | 'week' | 'day';
+type CalMode = 'month' | 'week' | 'agenda' | 'day';
 
 const CAT_COLORS: Record<BlockCategory, { border: string; bg: string; badge: string }> = {
   office: { border: '#3b82f6', bg: 'rgba(59,130,246,0.14)', badge: '#60a5fa' },
@@ -136,7 +137,7 @@ export function CalendarView({
 
   const range = useMemo(() => {
     if (mode === 'month') return monthGridRange(cursorDate);
-    if (mode === 'week') {
+    if (mode === 'week' || mode === 'agenda') {
       const s = startOfWeekMon(cursorDate);
       return { start: s, end: addDays(s, 6) };
     }
@@ -174,7 +175,7 @@ export function CalendarView({
       const next = isoDate(d);
       setCursorDate(next);
       setSelectedDate(next);
-    } else if (mode === 'week') {
+    } else if (mode === 'week' || mode === 'agenda') {
       const next = addDays(cursorDate, dir * 7);
       setCursorDate(next);
       setSelectedDate(next);
@@ -345,7 +346,7 @@ export function CalendarView({
     if (mode === 'month') {
       return d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     }
-    if (mode === 'week') {
+    if (mode === 'week' || mode === 'agenda') {
       return `${range.start} → ${range.end}`;
     }
     return d.toLocaleDateString(undefined, {
@@ -362,7 +363,7 @@ export function CalendarView({
       <div className="dp-glass rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-xl p-0.5" style={{ background: 'var(--color-bg-tertiary)' }}>
-            {(['month', 'week', 'day'] as CalMode[]).map((m) => (
+            {(['month', 'week', 'agenda', 'day'] as CalMode[]).map((m) => (
               <button
                 key={m}
                 type="button"
@@ -489,6 +490,18 @@ export function CalendarView({
         <div className="flex items-center justify-center py-16 gap-2 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
           <Loader2 size={16} className="animate-spin" /> Loading calendar...
         </div>
+      ) : mode === 'agenda' ? (
+        /* ── WEEKBOOK 7-COLUMN AGENDA VIEW ── */
+        <WeeklyAgendaView
+          days={calData?.days ?? []}
+          todayDate={todayDate}
+          selectedDate={selectedDate}
+          onSelectDate={setSelectedDate}
+          onDataChanged={() => {
+            void loadRange();
+            onDataChanged();
+          }}
+        />
       ) : mode === 'month' ? (
         /* ── MONTH VIEW ── */
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">

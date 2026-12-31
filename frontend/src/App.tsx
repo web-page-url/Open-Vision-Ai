@@ -3,7 +3,6 @@ import { Routes, Route } from 'react-router';
 import { Layout } from './components/Layout';
 import { lazyPage } from './components/lazyPage';
 import { UltronPage } from './pages/UltronPage';
-import { DayPilotPage } from './pages/DayPilotPage';
 import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
 import { Toaster } from './components/ui/sonner';
@@ -24,6 +23,7 @@ const GetStartedPage = lazyPage(() => import('./pages/GetStartedPage').then((m) 
 const AgentsPage = lazyPage(() => import('./pages/AgentsPage').then((m) => m.AgentsPage));
 const DataSourcesPage = lazyPage(() => import('./pages/DataSourcesPage').then((m) => m.DataSourcesPage));
 const LogsPage = lazyPage(() => import('./pages/LogsPage').then((m) => m.LogsPage));
+const DayPilotPage = lazyPage(() => import('./pages/DayPilotPage').then((m) => m.DayPilotPage));
 
 export default function App() {
   const [setupDone, setSetupDone] = useState(!isTauri());

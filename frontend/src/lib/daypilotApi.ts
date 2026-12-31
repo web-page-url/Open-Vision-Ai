@@ -932,6 +932,23 @@ export const daypilotApi = {
 
   getMorningBrief: () => dpFetch<UnifiedMorningBrief>('/morning-brief'),
 
+  getDueBriefing: () =>
+    dpFetch<{ briefing: DueBriefingItem | null }>('/briefing/due'),
+
+  ackBriefing: (
+    briefingId: string,
+    body: {
+      status: 'spoken' | 'snoozed' | 'dismissed';
+      snooze_min?: number;
+      kind?: string;
+      ref_key?: string;
+    },
+  ) =>
+    dpFetch<{ acked: boolean; id: string; status: string }>(
+      `/briefing/${encodeURIComponent(briefingId)}/ack`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
   applyMondayCarryover: (task_ids: string[], target_date?: string) =>
     dpFetch<{ ok: boolean; target_date: string; moved_count: number }>('/weekly-review/carryover', {
       method: 'POST',
@@ -1070,4 +1087,13 @@ export interface UnifiedMorningBrief {
   open_tasks_count: number;
   completed_tasks_count: number;
   spoken: string;
+}
+
+export interface DueBriefingItem {
+  id: string;
+  kind: 'morning' | 'sprint_end' | 'eod' | 'hydration' | 'wind_down' | string;
+  ref_key: string;
+  persona_id: string;
+  spoken_text: string;
+  summary_md: string;
 }

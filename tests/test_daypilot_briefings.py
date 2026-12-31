@@ -7,7 +7,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ultron.daypilot.briefings import MAX_SPOKEN_WORDS, ack_briefing, get_due_briefing
-from ultron.daypilot.models import FocusStartRequest, TaskCreate
+from ultron.daypilot.models import FocusStartRequest, TaskCreate, WellnessUpdate
 from ultron.daypilot.repo import SQLiteDayPilotRepo
 
 
@@ -60,3 +60,43 @@ def test_eod_briefing_and_snooze(tmp_path: Path) -> None:
         now_utc=eod_time.astimezone(ZoneInfo("UTC")),
     )
     assert get_due_briefing(repo, now_local=eod_time) is None
+
+
+def test_afternoon_hydration_nudge_and_suppression(tmp_path: Path) -> None:
+    repo = SQLiteDayPilotRepo(tmp_path / "daypilot.db")
+    tz = ZoneInfo(repo.get_settings().timezone)
+    afternoon = datetime(2026, 12, 27, 14, 30, tzinfo=tz)
+
+    # Default hydration is 0/8 -> fires afternoon hydration nudge
+    due = get_due_briefing(repo, now_local=afternoon)
+    assert due is not None and due["kind"] == "hydration"
+    assert len(due["spoken_text"].split()) <= MAX_SPOKEN_WORDS
+
+    # Idempotent after ack
+    ack_briefing(repo, due["id"], status="spoken")
+    assert get_due_briefing(repo, now_local=afternoon) is None
+
+    # Suppressed when already hydrated (>= 4 glasses) on a fresh day
+    next_day = datetime(2026, 12, 28, 15, 0, tzinfo=tz)
+    repo.update_wellness(
+        WellnessUpdate(local_date="2026-12-28", hydration_glasses=5)
+    )
+    assert get_due_briefing(repo, now_local=next_day) is None
+
+
+def test_sleep_wind_down_nudge_idempotent(tmp_path: Path) -> None:
+    repo = SQLiteDayPilotRepo(tmp_path / "daypilot.db")
+    tz = ZoneInfo(repo.get_settings().timezone)
+    # Handle EOD first, then check wind-down 15m before 22:30 bedtime
+    eod_time = datetime(2026, 12, 27, 21, 0, tzinfo=tz)
+    eod = get_due_briefing(repo, now_local=eod_time)
+    assert eod is not None and eod["kind"] == "eod"
+    ack_briefing(repo, eod["id"], status="dismissed")
+
+    wind_down_time = datetime(2026, 12, 27, 22, 15, tzinfo=tz)
+    wd = get_due_briefing(repo, now_local=wind_down_time)
+    assert wd is not None and wd["kind"] == "wind_down"
+    assert len(wd["spoken_text"].split()) <= MAX_SPOKEN_WORDS
+
+    ack_briefing(repo, wd["id"], status="dismissed")
+    assert get_due_briefing(repo, now_local=wind_down_time) is None

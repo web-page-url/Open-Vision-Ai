@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
   CalendarCheck2,
@@ -25,22 +25,42 @@ import {
   type TodayPayload,
 } from '../lib/daypilotApi';
 import { TodayCockpit } from '../components/daypilot/TodayCockpit';
-import { CalendarView } from '../components/daypilot/CalendarView';
 import { AiOmnibar } from '../components/daypilot/AiOmnibar';
 import { CoachDock } from '../components/daypilot/CoachDock';
-import { YouTubeStudio } from '../components/daypilot/YouTubeStudio';
-import { GoalsCommitments } from '../components/daypilot/GoalsCommitments';
-import { InsightsPanel } from '../components/daypilot/InsightsPanel';
-import { DayPilotSettings } from '../components/daypilot/DayPilotSettings';
 import { QuickCaptureModal } from '../components/daypilot/QuickCaptureModal';
-import { EveningDebriefModal } from '../components/daypilot/EveningDebriefModal';
 import { ThemeSwitcher } from '../components/ThemeSwitcher';
 import { useScreenContextStore } from '../lib/screenContextStore';
 import { useAppStore } from '../lib/store';
 import { isWeekbookTheme } from '../lib/themes';
 import { ClockDialWidget } from '../components/daypilot/weekbook/ClockDialWidget';
 import { MorningBriefCard } from '../components/daypilot/weekbook/MorningBriefCard';
-import { VoiceSetupWizard } from '../components/daypilot/weekbook/VoiceSetupWizard';
+import { GentleNudgeBanner } from '../components/daypilot/weekbook/GentleNudgeBanner';
+
+const CalendarView = lazy(() =>
+  import('../components/daypilot/CalendarView').then((m) => ({ default: m.CalendarView })),
+);
+const YouTubeStudio = lazy(() =>
+  import('../components/daypilot/YouTubeStudio').then((m) => ({ default: m.YouTubeStudio })),
+);
+const GoalsCommitments = lazy(() =>
+  import('../components/daypilot/GoalsCommitments').then((m) => ({ default: m.GoalsCommitments })),
+);
+const InsightsPanel = lazy(() =>
+  import('../components/daypilot/InsightsPanel').then((m) => ({ default: m.InsightsPanel })),
+);
+const DayPilotSettings = lazy(() =>
+  import('../components/daypilot/DayPilotSettings').then((m) => ({ default: m.DayPilotSettings })),
+);
+const EveningDebriefModal = lazy(() =>
+  import('../components/daypilot/EveningDebriefModal').then((m) => ({
+    default: m.EveningDebriefModal,
+  })),
+);
+const VoiceSetupWizard = lazy(() =>
+  import('../components/daypilot/weekbook/VoiceSetupWizard').then((m) => ({
+    default: m.VoiceSetupWizard,
+  })),
+);
 
 type TabKey = 'today' | 'calendar' | 'youtube' | 'goals' | 'insights' | 'settings';
 
@@ -599,6 +619,8 @@ export function DayPilotPage() {
         </div>
       )}
 
+      {todayData && <GentleNudgeBanner onActionApplied={() => void loadToday()} />}
+
       {/* Empty-state Demo Seed Prompt */}
       {!loading && todayData && todayData.tasks.length === 0 && todayData.blocks.length === 0 && activeTab === 'today' && (
         <div
@@ -672,29 +694,42 @@ export function DayPilotPage() {
           onOpenQuickCapture={() => setCaptureOpen(true)}
           coachDock={<CoachDock onApplied={() => void loadToday()} />}
         />
-      ) : activeTab === 'calendar' ? (
-        <CalendarView
-          todayDate={todayIso}
-          selectedDate={selectedDate}
-          onSelectDate={setSelectedDate}
-          onDataChanged={() => void loadToday()}
-          onAskAiForDate={(dateStr) =>
-            setAiExternalPrompt(
-              `Plan my ideal schedule for ${dateStr} around my open tasks, protected anchors, and energy.`,
-            )
-          }
-        />
-      ) : activeTab === 'youtube' ? (
-        <YouTubeStudio onPushedToToday={() => void loadToday()} />
-      ) : activeTab === 'goals' ? (
-        <GoalsCommitments />
-      ) : activeTab === 'insights' ? (
-        <InsightsPanel />
       ) : (
-        <DayPilotSettings
-          onChanged={() => void loadToday()}
-          onOpenVoiceSetup={() => setVoiceSetupOpen(true)}
-        />
+        <Suspense
+          fallback={
+            <div
+              className="flex items-center justify-center py-14 gap-2 text-xs"
+              style={{ color: 'var(--color-text-secondary)' }}
+            >
+              <Loader2 size={15} className="animate-spin" /> Loading view...
+            </div>
+          }
+        >
+          {activeTab === 'calendar' ? (
+            <CalendarView
+              todayDate={todayIso}
+              selectedDate={selectedDate}
+              onSelectDate={setSelectedDate}
+              onDataChanged={() => void loadToday()}
+              onAskAiForDate={(dateStr) =>
+                setAiExternalPrompt(
+                  `Plan my ideal schedule for ${dateStr} around my open tasks, protected anchors, and energy.`,
+                )
+              }
+            />
+          ) : activeTab === 'youtube' ? (
+            <YouTubeStudio onPushedToToday={() => void loadToday()} />
+          ) : activeTab === 'goals' ? (
+            <GoalsCommitments />
+          ) : activeTab === 'insights' ? (
+            <InsightsPanel />
+          ) : (
+            <DayPilotSettings
+              onChanged={() => void loadToday()}
+              onOpenVoiceSetup={() => setVoiceSetupOpen(true)}
+            />
+          )}
+        </Suspense>
       )}
 
       <QuickCaptureModal
@@ -703,18 +738,26 @@ export function DayPilotPage() {
         onClose={() => setCaptureOpen(false)}
         onCaptured={() => void loadToday()}
       />
-      <EveningDebriefModal
-        open={debriefOpen}
-        localDate={selectedDate}
-        onClose={() => setDebriefOpen(false)}
-        onCompleted={() => void loadToday()}
-      />
-      <VoiceSetupWizard
-        open={voiceSetupOpen}
-        initialDisplayName={todayData?.settings.display_name ?? ''}
-        onClose={() => setVoiceSetupOpen(false)}
-        onCompleted={() => void loadToday()}
-      />
+      {debriefOpen && (
+        <Suspense fallback={null}>
+          <EveningDebriefModal
+            open={debriefOpen}
+            localDate={selectedDate}
+            onClose={() => setDebriefOpen(false)}
+            onCompleted={() => void loadToday()}
+          />
+        </Suspense>
+      )}
+      {voiceSetupOpen && (
+        <Suspense fallback={null}>
+          <VoiceSetupWizard
+            open={voiceSetupOpen}
+            initialDisplayName={todayData?.settings.display_name ?? ''}
+            onClose={() => setVoiceSetupOpen(false)}
+            onCompleted={() => void loadToday()}
+          />
+        </Suspense>
+      )}
       </div>
     </div>
   );
