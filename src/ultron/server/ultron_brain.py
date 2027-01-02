@@ -9,6 +9,7 @@ it. Credentials come from GMAIL_ADDRESS / GMAIL_APP_PASSWORD (loaded from
 
 from __future__ import annotations
 
+import contextlib
 import email
 import imaplib
 import json
@@ -1191,6 +1192,7 @@ def _local_stream(messages: list[dict[str, Any]]):
     content, t = "", time.time()
     marked = False
     payload = _local_payload(messages, stream=True)
+    complete = False
     for attempt in range(2):
         try:
             with httpx.stream(
@@ -1207,6 +1209,8 @@ def _local_stream(messages: list[dict[str, Any]]):
                         chunk = json.loads(line)
                     except json.JSONDecodeError:
                         continue
+                    if chunk.get("error"):  # Ollama can fail after sending HTTP 200
+                        break
                     delta = (chunk.get("message") or {}).get("content") or ""
                     if delta:
                         if not marked:
@@ -1217,18 +1221,25 @@ def _local_stream(messages: list[dict[str, Any]]):
                         content += delta
                         yield delta
                     if chunk.get("done"):
+                        complete = True
                         break
             break
-        except _NoBrain:
-            raise
-        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-            if attempt == 0 and not content and _ensure_ollama():
-                continue
-            raise _local_off() from exc
         except httpx.ReadTimeout as exc:
             if marked:  # part of the answer is out already
                 raise
             raise _local_too_slow() from exc
+        except _NoBrain:
+            raise
+        except _UNREACHABLE as exc:
+            if attempt == 0 and not content and _ensure_ollama():
+                continue
+            raise _local_off() from exc
+    if not complete:
+        if marked:  # Never append a retry to words already spoken.
+            raise httpx.RemoteProtocolError("Ollama stopped mid-answer")
+        raise _NoBrain(
+            f"My offline model ({LOCAL_MODEL}) stopped before answering. Try again."
+        )
     if not marked:
         _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
     return {"role": "assistant", "content": content}
@@ -1362,7 +1373,8 @@ def _why_no_brain(
         return f"My AI provider {who} sent an empty answer. Try asking again."
     if status == 429:
         return f"I've reached my AI provider's usage limit on {who}. Try again later."
-    if status >= 500:
+    # A plain 500 from your own server is a fault there, not too many users (#583).
+    if status >= 500 and not (status == 500 and who == "custom provider"):
         return f"My AI provider {who} is overloaded right now. Try again in a moment."
     if who == "OmniRoute" and (status in (400, 404) or isinstance(exc, _UNREACHABLE)):
         # A fresh OmniRoute answers 400: it doesn't know "ultron-free" yet.
@@ -1467,6 +1479,10 @@ def _chat_stream(  # -> Generator[str, None, dict]
                         _mark_reasoning_effort_refused(model_id)
                         raise _ReasoningEffortRefused(model_id) from bad
                     logger.warning("%s: %s", model_id, redact(error_text[:400]))
+                elif bad.response.status_code >= 500:  # the server's own reason (#583)
+                    with contextlib.suppress(httpx.HTTPError):
+                        said = r.read().decode(errors="replace")
+                        logger.warning("%s: %s", model_id, redact(said[:400]))
                 raise
             if not headers and url == f"{OMNIROUTE}/v1/chat/completions":
                 _OMNIROUTE_DOWN_UNTIL = 0.0
@@ -4129,14 +4145,31 @@ def machine_stats(sample: float | None = None) -> dict[str, Any]:
     return out
 
 
+def omniroute_chat_open(url: str, headers: dict[str, str], timeout: Any) -> bool:
+    """Does OmniRoute take chats from us although it refused us its model list?
+
+    With a dashboard password set, the list needs a login or a key even when chats
+    don't (#541). A GET asks no model: 401 or 403 means a key is needed here too, and
+    405 that only the method was wrong.
+    """
+    reply = httpx.get(f"{url}/v1/chat/completions", headers=headers, timeout=timeout)
+    return reply.status_code == 405
+
+
 def _omniroute_models() -> list[str] | None:
     """The models the local OmniRoute gateway serves, or None when it does not answer.
 
-    Short timeout and no key: this is a status probe on a loopback port, and the HUD
-    asks for it on every stats refresh, so it must never be the thing that hangs.
+    Short timeout: this is a status probe on a loopback port, and the HUD asks for it
+    on every stats refresh, so it must never be the thing that hangs.
     """
+    key = os.environ.get("OMNIROUTE_API_KEY", "").strip()
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    timeout = httpx.Timeout(2.0, connect=0.6)
     try:
-        r = httpx.get(f"{OMNIROUTE}/models", timeout=httpx.Timeout(2.0, connect=0.6))
+        r = httpx.get(f"{OMNIROUTE}/models", headers=headers, timeout=timeout)
+        if r.status_code in (401, 403):
+            opened = omniroute_chat_open(OMNIROUTE, headers, timeout)
+            return [CLOUD_MODEL] if opened else None
         r.raise_for_status()
         models = [m.get("id", "") for m in r.json()["data"]]
     except (httpx.HTTPError, ValueError, AttributeError, TypeError, KeyError):

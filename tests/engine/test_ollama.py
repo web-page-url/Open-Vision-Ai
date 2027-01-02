@@ -36,6 +36,29 @@ def engine() -> OllamaEngine:
 
 @requires_respx
 class TestOllamaGenerate:
+    @pytest.mark.parametrize(
+        "body, says",
+        [
+            (
+                "llama-server reported out-of-memory during startup: failed to "
+                "allocate Vulkan0 buffer of size 937963776",
+                r"^the AI model \(m\) needs more memory than is free",
+            ),
+            ("model requires more system memory (5.6 GiB)", "more memory than is free"),
+            ("invalid memory address", "Ollama returned 500: .*invalid memory"),
+        ],
+    )
+    def test_a_model_too_big_for_memory_is_said_in_words(
+        self, engine: OllamaEngine, body: str, says: str
+    ) -> None:
+        """Ultron read the raw JSON out loud (#556)."""
+        with respx.mock:
+            respx.post("http://testhost:11434/api/chat").mock(
+                return_value=httpx.Response(500, json={"error": body})
+            )
+            with pytest.raises(RuntimeError, match=says):
+                engine.generate([Message(role=Role.USER, content="Hi")], model="m")
+
     def test_generate_returns_content(self, engine: OllamaEngine) -> None:
         with respx.mock:
             respx.post("http://testhost:11434/api/chat").mock(

@@ -68,3 +68,60 @@ def test_cancel_by_words_and_by_id():
     assert pending() == ["call mum", "stretch"]
     assistant_tools.run("cancel_reminder", {"id_or_text": 1}, "")
     assert pending() == ["stretch"]
+
+
+def cancel(words):
+    return assistant_tools.run("cancel_reminder", {"id_or_text": words}, "")
+
+
+def test_cancel_leaves_reminders_with_the_word_inside_another_word():
+    for text in ("meet the team", "drink tea", "steam the rice"):
+        remind(text, in_minutes=30)
+    assert cancel("tea") == "Cancelled: drink tea"
+    assert pending() == ["meet the team", "steam the rice"]
+
+
+def test_cancel_names_every_reminder_it_cancels():
+    remind("call mum", in_minutes=30)
+    remind("call the bank", in_minutes=60)
+    assert cancel("call") == "Cancelled: call mum; call the bank"
+    assert pending() == []
+
+
+@pytest.mark.parametrize("words", ["%", "_", "%a%", ".", "?!"])
+def test_cancel_takes_wildcards_and_punctuation_as_they_are(words):
+    remind("call mum. 50% off_today", in_minutes=30)
+    cancel(words)
+    assert pending() == ["call mum. 50% off_today"]
+
+
+@pytest.mark.parametrize(
+    "words, text",
+    [
+        ("medico", "Llamar al médico"),
+        ("médico", "Llamar al medico"),
+        ("me\u0301dico", "Llamar al médico"),
+        ("CAFÉ", "comprar café"),
+    ],
+)
+def test_cancel_finds_words_however_the_accents_are_written(words, text):
+    remind(text, in_minutes=30)
+    assert cancel(words) == f"Cancelled: {text}"
+
+
+def test_cancel_prefers_the_reminder_written_the_same_way():
+    remind("comprar té", in_minutes=30)
+    remind("te toca pagar", in_minutes=60)
+    assert cancel("té") == "Cancelled: comprar té"
+
+
+def test_cancel_without_a_match_says_which_reminders_there_are():
+    remind("water the plants", in_minutes=30)
+    assert cancel("plant") == (
+        "No matching reminder, so nothing was cancelled. "
+        "The reminders are: 1: water the plants"
+    )
+    assert cancel("9") == cancel("plant")
+    assert pending() == ["water the plants"]
+    cancel("1")
+    assert cancel("plants") == "There are no reminders to cancel."

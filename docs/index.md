@@ -66,17 +66,13 @@ Ultron is that stack. It is a framework for local-first personal AI, built aroun
     ./scripts/quickstart.sh
     ```
 
-    **Step 2.** Download and open the desktop app:
+    **Step 2.** There is no ready-made desktop app to download yet. You can:
 
-    [Download for macOS](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_universal.dmg){ .md-button .md-button--primary }
-
-    Also available for [Windows](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_x64-setup.exe), [Linux (DEB)](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_amd64.deb), and [Linux (RPM)](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_x86_64.rpm). See the [Downloads](downloads.md) page for details.
+    - **Talk to Ultron on your PC:** follow the [PC Voice Assistant setup](getting-started/voice-assistant.md) for the orb, the wake word and the HUD.
+    - **Use Android:** see the [Android setup guide](getting-started/android.md).
+    - **Build this app yourself:** see [Build from source](downloads.md#build-from-source).
 
     The app connects to `http://localhost:8000` automatically.
-
-    !!! warning "macOS first launch"
-
-        Run `xattr -cr /Applications/Ultron.app` if the app shows as "damaged".
 
 === "Python SDK"
 

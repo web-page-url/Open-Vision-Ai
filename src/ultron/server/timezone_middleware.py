@@ -31,7 +31,7 @@ class TimezoneMiddleware:
             return
         value = None
         for key, raw in scope.get("headers") or ():
-            if key == _HEADER:
+            if key.lower() == _HEADER:
                 value = raw.decode("latin-1").strip()
                 break
         token = set_request_timezone(value)

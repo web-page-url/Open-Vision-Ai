@@ -136,6 +136,19 @@ def test_sync_yields_events(
     mock_events.assert_called_once()
 
 
+@patch("ultron.connectors.gcalendar._gcal_api_calendars_list")
+@patch("ultron.connectors.gcalendar._gcal_api_events_list")
+def test_sync_converts_since_to_utc(mock_events, mock_calendars, connector, tmp_path):
+    """The lower bound must represent the same instant across a date boundary."""
+    _make_credentials(tmp_path)
+    mock_calendars.return_value = _CALENDARS_RESPONSE
+    mock_events.return_value = {"items": []}
+
+    list(connector.sync(since=datetime.fromisoformat("2024-03-15T01:00:00+05:30")))
+
+    assert mock_events.call_args.kwargs["time_min"] == "2024-03-14T19:30:00Z"
+
+
 def test_parse_event_timestamp_handles_all_day_events() -> None:
     """All-day events use their calendar date, not the current wall clock."""
     from ultron.connectors.gcalendar import _parse_event_timestamp  # noqa: PLC0415
@@ -226,3 +239,34 @@ def test_calendar_id_is_escaped_in_urls(monkeypatch: pytest.MonkeyPatch) -> None
         f"{escaped}/events/evt1",
         "/calendar/v3/calendars/primary/events",
     ]
+
+
+def test_sync_follows_calendar_list_pages(connector, tmp_path, monkeypatch):
+    """Calendar list tokens must not leak into event requests."""
+    _make_credentials(tmp_path)
+    pages = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        token = request.url.params.get("pageToken")
+        if request.url.path.endswith("/calendarList"):
+            pages.append(token)
+            if len(pages) == 1:
+                return httpx.Response(
+                    200, json={"items": [{"id": "primary"}], "nextPageToken": "more"}
+                )
+            assert token == "more"
+            return httpx.Response(200, json={"items": [{"id": "shared"}]})
+
+        assert token is None
+        calendar = request.url.path.split("/")[-2]
+        return httpx.Response(200, json={"items": [{"id": f"{calendar}-event"}]})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        monkeypatch.setattr("ultron.connectors.gcalendar.httpx.get", client.get)
+        docs = list(connector.sync())
+
+    assert [doc.doc_id for doc in docs] == [
+        "gcalendar:primary-event",
+        "gcalendar:shared-event",
+    ]
+    assert pages == [None, "more"]

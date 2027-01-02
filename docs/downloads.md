@@ -23,38 +23,11 @@ processing happens on your local machine — the app connects to the backend you
 
 ### Download
 
-| Platform | Download | Notes |
-|----------|----------|-------|
-| macOS (Universal) | [:material-download: **Ultron.dmg**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_universal.dmg) | Apple Silicon + Intel |
-| Windows (x64) | [:material-download: **Ultron-setup.exe**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_x64-setup.exe) | Windows 10+ |
-| Windows (ARM64) | [:material-download: **Ultron-arm64-setup.exe**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_arm64-setup.exe) | Windows 11 on ARM |
-| Linux (DEB) | [:material-download: **Ultron.deb**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_amd64.deb) | Ubuntu, Debian |
-| Linux (RPM) | [:material-download: **Ultron.rpm**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_x86_64.rpm) | Fedora, RHEL |
-| Linux (AppImage) | [:material-download: **Ultron.AppImage**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_amd64.AppImage) | Any distro |
+There is no ready-made desktop app to download yet. You can:
 
-!!! tip "All releases"
-    Browse all versions on the [GitHub Releases](https://github.com/codeWithNitish01/OpenUltron/releases) page.
-
-### macOS: "app is damaged" fix
-
-macOS Gatekeeper quarantines apps downloaded from the internet that aren't notarized
-by Apple. If you see **"Ultron is damaged and can't be opened"**, run this in
-Terminal to clear the quarantine flag:
-
-```bash
-xattr -cr /Applications/Ultron.app
-```
-
-Then open the app normally. If you installed from the DMG but haven't moved it to
-`/Applications` yet, point the command at wherever the `.app` bundle is:
-
-```bash
-xattr -cr ~/Downloads/Ultron.app
-```
-
-!!! note
-    This is standard for open-source macOS apps distributed outside the App Store.
-    The command removes the quarantine extended attribute — it does not modify the app.
+- **Talk to Ultron on your PC:** follow the [PC Voice Assistant setup](getting-started/voice-assistant.md) for the orb, the wake word and the HUD.
+- **Use Android:** see the [Android setup guide](getting-started/android.md).
+- **Build this app yourself:** see [Build from source](#build-from-source).
 
 ### What's included
 

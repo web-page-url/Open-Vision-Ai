@@ -93,28 +93,13 @@ cd OpenUltron
 ./scripts/quickstart.sh
 ```
 
-**Step 2.** Download and open the desktop app:
+**Step 2.** There is no ready-made desktop app to download yet. You can:
 
-| Platform | Download |
-|----------|----------|
-| macOS (Universal) | [:material-download: **Ultron.dmg**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_universal.dmg) |
-| Windows (x64) | [:material-download: **Ultron-setup.exe**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_x64-setup.exe) |
-| Windows (ARM64) | [:material-download: **Ultron-arm64-setup.exe**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_arm64-setup.exe) |
-| Linux (DEB) | [:material-download: **Ultron.deb**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_amd64.deb) |
-| Linux (RPM) | [:material-download: **Ultron.rpm**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_x86_64.rpm) |
-| Linux (AppImage) | [:material-download: **Ultron.AppImage**](https://github.com/codeWithNitish01/OpenUltron/releases/latest/download/Ultron_amd64.AppImage) |
+- **Talk to Ultron on your PC:** follow the [PC Voice Assistant setup](voice-assistant.md) for the orb, the wake word and the HUD.
+- **Use Android:** see the [Android setup guide](android.md).
+- **Build this app yourself:** see [Build from source](#build-from-source).
 
 The app connects to `http://localhost:8000` automatically.
-
-!!! warning "macOS: \"app is damaged\""
-    If macOS says the app is damaged, clear the Gatekeeper quarantine flag:
-    ```bash
-    xattr -cr /Applications/Ultron.app
-    ```
-    This is normal for open-source apps distributed outside the App Store.
-
-!!! tip "All releases"
-    Browse all versions on the [GitHub Releases](https://github.com/codeWithNitish01/OpenUltron/releases) page.
 
 ### Build from source
 

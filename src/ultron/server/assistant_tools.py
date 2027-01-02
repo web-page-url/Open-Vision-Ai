@@ -219,8 +219,10 @@ def _same_word(a: str, b: str) -> bool:
 
 
 def _mentions(text: str, words: str) -> bool:
-    """Whether *text* has *words* as whole words: "cat" is not in "medication"."""
-    text, words = text.casefold(), words.casefold()
+    """Whether *text* has *words* as whole words: "cat" is not in "medication".
+    The model often ends *words* with a full stop that *text* doesn't have."""
+    text = text.casefold()
+    words = words.casefold().rstrip(" .!?\u2026\u0964\u3002\uff01\uff1f") or words
     at = text.find(words)
     while at >= 0:
         end = at + len(words)
@@ -230,6 +232,11 @@ def _mentions(text: str, words: str) -> bool:
             return True
         at = text.find(words, at + 1)
     return False
+
+
+def _no_accents(text: str) -> str:
+    """*text* without accents: a recognizer may write "medico" for "médico"."""
+    return re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFD", text))
 
 
 # -- reminders + events ----------------------------------------------------------
@@ -713,11 +720,14 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if not any(c.isalnum() for c in words):  # "." is in most facts
             return "Say what to forget: words from the remembered fact."
         with _lock, db() as con:
-            gone = [
-                (i, fact)
-                for i, fact in con.execute("SELECT id, fact FROM memory ORDER BY id")
-                if _mentions(fact, words)
-            ]
+            rows = con.execute("SELECT id, fact FROM memory ORDER BY id").fetchall()
+            gone = [r for r in rows if _mentions(r[1], words)]
+            if not gone:  # "my locker number" means "My locker is number 12"
+                gone = [
+                    r for r in rows if all(_mentions(r[1], w) for w in words.split())
+                ]
+                if len(gone) > 1:  # not clear which one
+                    gone = []
             con.executemany("DELETE FROM memory WHERE id=?", [(i,) for i, _ in gone])
         if not gone:
             return "I had nothing like that saved."
@@ -758,17 +768,29 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         key = str(args.get("id_or_text") or "").strip()
         if not key:  # it would match every reminder
             return "Say which reminder to cancel: its id or words from it."
+        if not any(c.isalnum() for c in key):  # "." is in many reminders
+            return "Say which reminder to cancel: its id or words from it."
         with _lock, db() as con:
+            rows = con.execute(
+                "SELECT id, text FROM reminders WHERE done=0 ORDER BY due"
+            ).fetchall()
             if key.isdigit():
-                n = con.execute(
-                    "UPDATE reminders SET done=1 WHERE done=0 AND id=?", (int(key),)
-                ).rowcount
+                gone = [r for r in rows if r[0] == int(key)]
             else:
-                n = con.execute(
-                    "UPDATE reminders SET done=1 WHERE done=0 AND text LIKE ?",
-                    (f"%{key}%",),
-                ).rowcount
-        return f"Cancelled {n} reminder(s)." if n else "No matching reminder."
+                gone = [r for r in rows if _mentions(r[1], key)] or [
+                    r for r in rows if _mentions(_no_accents(r[1]), _no_accents(key))
+                ]
+            con.executemany(
+                "UPDATE reminders SET done=1 WHERE id=?", [(i,) for i, _ in gone]
+            )
+        if gone:  # named, so a slip is noticed
+            return "Cancelled: " + "; ".join(text for _, text in gone)
+        if not rows:
+            return "There are no reminders to cancel."
+        return (
+            "No matching reminder, so nothing was cancelled. The reminders are: "
+            + "; ".join(f"{i}: {text}" for i, text in rows)
+        )
 
     if name == "calendar_events":
         return _untrusted(

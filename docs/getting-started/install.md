@@ -8,7 +8,7 @@
 | **Linux** | `curl -fsSL https://codeWithNitish01.github.io/OpenUltron/install.sh \| bash` | [Linux install](linux.md) |
 | **WSL2 on Windows** | `curl -fsSL https://codeWithNitish01.github.io/OpenUltron/install.sh \| bash` (run inside Ubuntu) | [WSL2 install](wsl2.md) |
 | **Native Windows** | `irm https://codeWithNitish01.github.io/OpenUltron/install.ps1 \| iex` | [Native Windows install](windows-native.md) |
-| **Desktop GUI** | Download from the [latest release](https://github.com/codeWithNitish01/OpenUltron/releases) | — |
+| **Desktop GUI** | No download yet; [build it from source](../downloads.md#build-from-source) | — |
 
 The bash and PowerShell installers do the same thing on their respective hosts. The rest of this page documents the bash installer in detail; the [native Windows guide](windows-native.md) is the equivalent reference for PowerShell.
 

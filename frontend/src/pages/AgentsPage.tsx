@@ -103,7 +103,7 @@ function StatusBadge({ status }: { status: string }) {
   return (
     <span
       className="px-2 py-0.5 rounded-full text-xs font-medium"
-      style={{ background: color + '20', color }}
+      style={{ background: `color-mix(in srgb, ${color} 12%, transparent)`, color }}
     >
       {status.replace('_', ' ')}
     </span>
@@ -1289,7 +1289,7 @@ function AgentCard({
         <button
           onClick={() => onRun(agent.id)}
           className="flex items-center gap-1 px-2 py-1 rounded text-xs cursor-pointer transition-colors"
-          style={{ background: 'var(--color-accent)' + '15', color: 'var(--color-accent)' }}
+          style={{ background: 'color-mix(in srgb, var(--color-accent) 8%, transparent)', color: 'var(--color-accent)' }}
           title="Run now"
         >
           <Zap size={11} /> Run Now
@@ -1318,7 +1318,7 @@ function AgentCard({
           <button
             onClick={() => onRecover(agent.id)}
             className="flex items-center gap-1 px-2 py-1 rounded text-xs cursor-pointer"
-            style={{ background: 'var(--color-error)20', color: 'var(--color-error)' }}
+            style={{ background: 'color-mix(in srgb, var(--color-error) 12%, transparent)', color: 'var(--color-error)' }}
             title="Recover agent"
           >
             <AlertTriangle size={11} /> Recover
@@ -3169,7 +3169,7 @@ function LearningTab({ agentId, learningEnabled }: { agentId: string; learningEn
           <span
             className="text-xs px-2 py-0.5 rounded-full"
             style={{
-              background: learningEnabled ? 'var(--color-success)20' : 'var(--color-bg-secondary)',
+              background: learningEnabled ? 'color-mix(in srgb, var(--color-success) 12%, transparent)' : 'var(--color-bg-secondary)',
               color: learningEnabled ? 'var(--color-success)' : 'var(--color-text-tertiary)',
             }}
           >
@@ -3205,7 +3205,7 @@ function LearningTab({ agentId, learningEnabled }: { agentId: string; learningEn
               <div className="flex items-center justify-between mb-1">
                 <span
                   className="text-xs px-2 py-0.5 rounded"
-                  style={{ background: 'var(--color-accent)' + '20', color: 'var(--color-accent)' }}
+                  style={{ background: 'color-mix(in srgb, var(--color-accent) 12%, transparent)', color: 'var(--color-accent)' }}
                 >
                   {entry.event_type}
                 </span>
@@ -3324,7 +3324,7 @@ function LogsTab({ agentId }: { agentId: string }) {
                       <span
                         className="text-[10px] px-1.5 py-0.5 rounded font-medium"
                         style={{
-                          background: `${learningEventColor(e.event_type)}20`,
+                          background: `color-mix(in srgb, ${learningEventColor(e.event_type)} 12%, transparent)`,
                           color: learningEventColor(e.event_type),
                         }}
                       >
@@ -3374,8 +3374,8 @@ function LogsTab({ agentId }: { agentId: string }) {
                       <span
                         className="text-[10px] px-1.5 py-0.5 rounded font-medium"
                         style={{
-                          background: errorDetail.error_type === 'fatal' ? 'var(--color-error)20' :
-                            errorDetail.error_type === 'escalate' ? 'var(--color-warning)20' : 'var(--color-accent)20',
+                          background: errorDetail.error_type === 'fatal' ? 'color-mix(in srgb, var(--color-error) 12%, transparent)' :
+                            errorDetail.error_type === 'escalate' ? 'color-mix(in srgb, var(--color-warning) 12%, transparent)' : 'color-mix(in srgb, var(--color-accent) 12%, transparent)',
                           color: errorDetail.error_type === 'fatal' ? 'var(--color-error)' :
                             errorDetail.error_type === 'escalate' ? 'var(--color-warning)' : 'var(--color-accent)',
                         }}
@@ -3605,7 +3605,7 @@ export function AgentsPage() {
             {detailTab === 'interact' ? (
               <span
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs"
-                style={{ background: 'var(--color-success)20', color: 'var(--color-success)', border: '1px solid var(--color-success)40' }}
+                style={{ background: 'color-mix(in srgb, var(--color-success) 12%, transparent)', color: 'var(--color-success)', border: '1px solid color-mix(in srgb, var(--color-success) 25%, transparent)' }}
               >
                 <MessageSquare size={13} /> Chat ready — just type below
               </span>
@@ -3631,7 +3631,7 @@ export function AgentsPage() {
               <button
                 onClick={() => handleResume(selectedAgent.id)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm cursor-pointer"
-                style={{ background: 'var(--color-success)20', color: 'var(--color-success)', border: '1px solid var(--color-success)40' }}
+                style={{ background: 'color-mix(in srgb, var(--color-success) 12%, transparent)', color: 'var(--color-success)', border: '1px solid color-mix(in srgb, var(--color-success) 25%, transparent)' }}
               >
                 <Play size={13} /> Resume
               </button>
@@ -3640,7 +3640,7 @@ export function AgentsPage() {
               <button
                 onClick={() => handleRecover(selectedAgent.id)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm cursor-pointer"
-                style={{ background: 'var(--color-error)20', color: 'var(--color-error)', border: '1px solid var(--color-error)40' }}
+                style={{ background: 'color-mix(in srgb, var(--color-error) 12%, transparent)', color: 'var(--color-error)', border: '1px solid color-mix(in srgb, var(--color-error) 25%, transparent)' }}
               >
                 <AlertTriangle size={13} /> Recover
               </button>
@@ -3654,7 +3654,7 @@ export function AgentsPage() {
                 }
               }}
               className="p-1.5 rounded-lg cursor-pointer transition-colors"
-              style={{ color: 'var(--color-error)', background: 'var(--color-error)15' }}
+              style={{ color: 'var(--color-error)', background: 'color-mix(in srgb, var(--color-error) 8%, transparent)' }}
               title="Delete agent"
             >
               <Trash2 size={15} />
@@ -3855,7 +3855,7 @@ export function AgentsPage() {
                   <span
                     className="text-xs px-2 py-0.5 rounded flex-shrink-0"
                     style={{
-                      background: statusColor(t.status) + '20',
+                      background: `color-mix(in srgb, ${statusColor(t.status)} 12%, transparent)`,
                       color: statusColor(t.status),
                     }}
                   >

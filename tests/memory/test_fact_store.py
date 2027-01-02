@@ -126,6 +126,25 @@ def test_persistence_across_instances(tmp_path):
     assert [f.text for f in reloaded.list()] == ["durable fact"]
 
 
+def test_add_preserves_existing_facts_after_read_error(tmp_path, monkeypatch):
+    path = tmp_path / "facts.jsonl"
+    store = LocalFactStore(path)
+    store.add("first")
+    original = path.read_bytes()
+
+    def unavailable(self, **kwargs):
+        raise PermissionError("temporarily unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(path), "read_text", unavailable)
+        with pytest.raises(PermissionError):
+            store.add("second")
+
+    assert path.read_bytes() == original
+    assert store.add("second")
+    assert [fact.text for fact in store.list()] == ["first", "second"]
+
+
 def test_clear(tmp_path):
     path = tmp_path / "facts.jsonl"
     store = LocalFactStore(path)

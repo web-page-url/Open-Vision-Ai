@@ -186,7 +186,7 @@ export function PhoneSettings(p: Props) {
                   {p.phoneVoices.filter((v) => /^en/i.test(v.lang)).map((v) => <option key={v.name} value={v.name}>{v.name} · {v.lang}</option>)}
                 </select>
               </label>
-            ) : (
+            ) : s.engine === 'kokoro' && ( // the Ultron engine has one voice (#556)
               <label>
                 Voice
                 <select value={s.kokoroVoice} onChange={(e) => update({ kokoroVoice: e.target.value })}>

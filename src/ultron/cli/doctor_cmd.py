@@ -395,6 +395,9 @@ def _check_cloud_brain(*, probe_remote: bool = False) -> CheckResult:
         key = env.get("OMNIROUTE_API_KEY", "").strip()
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         reply = httpx.get(f"{url}/v1/models", headers=headers, timeout=3)
+        refused = reply.status_code in (401, 403)
+        if refused and ultron_brain.omniroute_chat_open(url, headers, 3):
+            return CheckResult("Cloud brain", "ok", "OmniRoute answers")
         if reply.status_code >= 400:
             return CheckResult(
                 "Cloud brain", "warn", f"OmniRoute answers {reply.status_code}"

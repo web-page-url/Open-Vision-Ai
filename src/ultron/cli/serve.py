@@ -15,6 +15,7 @@ from ultron.core.credentials import inject_credentials
 from ultron.core.events import EventBus
 from ultron.core.paths import get_config_dir
 from ultron.engine import (
+    InferenceEngine,
     discover_engines,
     discover_models,
     get_engine,
@@ -205,6 +206,39 @@ def _load_cloud_env() -> None:
             os.environ.setdefault(key.strip(), value)
 
 
+def _provider_engine() -> tuple[str, InferenceEngine] | None:
+    """The provider ULTRON_PROVIDER names, asked the way the brain asks it.
+
+    The cloud engine needs each provider's own SDK, which the documented install
+    leaves out. The brain needs only the key, so a PC with a key and no local
+    model must still get a server.
+    """
+    from ultron.engine._openai_compat import _OpenAICompatibleEngine
+    from ultron.server import ultron_brain
+
+    if not ultron_brain._uses_direct_cloud_router_for_brain():
+        return None
+    url, headers, model = ultron_brain._endpoint(ultron_brain.BRAIN_MODEL)
+    host = url.removesuffix("/chat/completions")
+    if not host or not model:  # "custom" without ULTRON_API_BASE or a model
+        return None
+
+    class ProviderEngine(_OpenAICompatibleEngine):
+        engine_id = "provider"
+        is_cloud = True
+        _api_prefix = ""  # the provider's address already has its version
+
+        def list_models(self) -> list[str]:
+            return [model]
+
+        def health(self) -> bool:
+            return True  # a key is set; asking would spend the user's quota
+
+    key = headers["Authorization"].removeprefix("Bearer ")
+    name = os.environ["ULTRON_PROVIDER"].strip().lower()
+    return name, ProviderEngine(host, api_key=key)
+
+
 @click.command()
 @click.option("--host", default=None, help="Bind address (default: config).")
 @click.option(
@@ -288,6 +322,8 @@ def serve(
         model_name or config.server.model or config.intelligence.default_model or None
     )
     resolved = get_engine(config, engine_key, model=selection_model)
+    if resolved is None and not engine_key and not model_name:
+        resolved = _provider_engine()
     if resolved is None and not os.environ.get("PYTEST_CURRENT_TEST"):
         # An external local engine (OmniRoute / Ollama) may still be booting.
         import time as _time

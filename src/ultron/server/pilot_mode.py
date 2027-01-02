@@ -111,11 +111,12 @@ def parse(line: str) -> tuple[str, dict[str, Any]] | None:
     if cmd == "click":
         if n is None and not text:
             return None
+        modifiers = re.findall(r"\b(?:double|right)\b", _QUOTED.sub(" ", rest).lower())
         return cmd, {
             "id": n,
             "name": re.sub(r"\s*\(\w+\)$", "", text),  # "Clear (Button)" -> "Clear"
-            "double": "double" in rest.lower(),
-            "right": "right" in rest.lower(),
+            "double": "double" in modifiers,
+            "right": "right" in modifiers,
         }
     if cmd in ("open", "point", "say", "done"):
         return (cmd, {"text": text or rest}) if (text or rest) else None

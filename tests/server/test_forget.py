@@ -48,6 +48,10 @@ def test_forget_leaves_facts_with_the_word_inside_another_word():
         ),
         ("\u732b", "\u6211\u7684\u732b\u53eb\u7c73\u6d1b"),
         ("100%", "Battery limit is 100%"),
+        # The model often ends the words with a full stop the fact does not have.
+        ("My locker is number 12.", "My locker is number 12"),
+        ("my locker!", "My locker is number 12"),
+        ("\u6211\u7684\u732b\u3002", "\u6211\u7684\u732b\u53eb\u7c73\u6d1b"),
     ],
 )
 def test_forget_finds_whole_words(words, fact):
@@ -67,3 +71,15 @@ def test_forget_does_not_split_a_hindi_word():
     answer, left = _forget("\u0915\u0932", fact)
     assert left == [fact]
     assert answer == "I had nothing like that saved."
+
+
+def test_forget_finds_the_one_fact_with_every_word():
+    others = ["I like tea", "My house is number 7"]
+    fact = "My locker is number 12"
+    assert _forget("my locker number", fact, *others) == (f"Forgot: {fact}", others)
+
+
+@pytest.mark.parametrize("words", ["my number", "my locker colour"])
+def test_forget_keeps_all_facts_when_it_is_not_clear_which_one(words):
+    facts = ["My house is number 7", "My locker is number 12"]
+    assert _forget(words, *facts) == ("I had nothing like that saved.", facts)

@@ -20,6 +20,23 @@ def test_parse_commands():
 
 
 @pytest.mark.parametrize(
+    ("command", "name", "double", "right"),
+    [
+        ('click "Brightness"', "Brightness", False, False),
+        ('click "Double spacing"', "Double spacing", False, False),
+        ('click "Align Right" double', "Align Right", True, False),
+        ('click "Double spacing" RIGHT', "Double spacing", False, True),
+        ("click #12 right", "", False, True),
+    ],
+)
+def test_click_modifiers_are_outside_the_label(command, name, double, right):
+    _, args = p.parse(command)
+    assert args["name"] == name
+    assert args["double"] is double
+    assert args["right"] is right
+
+
+@pytest.mark.parametrize(
     "said",
     [
         "open Calculator",

@@ -20,13 +20,22 @@ See the [phone web app guide](docs/user-guide/phone.md).
 pause, and answers as soon as it reads as finished instead of always waiting the full
 pause. The first words are spoken sooner.
 
+**Fixed:** with a cloud provider's key and no Ollama, the server stopped at start with
+"No inference engine available".
+
 **Fixed:** short questions ("what time is it?") were ignored with the local ears.
+
+**Fixed:** "forget ..." said nothing like that was saved when the AI model worded the fact
+a little differently, or ended it with a full stop.
 
 **Fixed:** on phones with an older Android System WebView (before 116), every AI key failed
 with "AbortSignal.any is not a function".
 
 **Fixed:** quitting the desktop app left its server running, so the next launch attached
 to the old one.
+
+**Fixed:** cancelling a reminder also cancelled others with the word inside another word
+("tea" cancelled "meet the team"). Ultron now says which reminders it cancelled.
 
 **Morning brief on the phone.** Say "morning brief" for the day, the weather and three
 headlines, without an AI key or a PC. It can also be a step in a routine.

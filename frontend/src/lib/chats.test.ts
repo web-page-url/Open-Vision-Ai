@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { conversation, deleteChat, MAIN, MAX_LINES, newChat, openChat, readChats, renameChat, saveTurn, setLines, switchChat } from './chats';
+import { conversation, deleteChat, MAIN, MAX_LINES, newChat, openChat, readChats, renameChat, saveTurn, setLines, switchChat, withoutRepeats } from './chats';
 
 let kept: Map<string, string>;
 beforeEach(() => {
@@ -78,4 +78,13 @@ it('says so when the storage is full, and loses nothing saved before', () => {
   vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: () => { throw new Error('QuotaExceededError'); } });
   expect(() => saveTurn(MAIN, 'c', 'd')).toThrow();
   expect(texts()).toEqual(['a', 'b']);
+});
+
+it('leaves out an answer the AI keeps giving to different questions (#570)', () => {
+  const talk = (...lines: string[]) => lines.map((content, i) => ({ role: i % 2 ? 'assistant' : 'user', content }));
+  const stuck = 'I run on OmniRoute. I do not have version numbers.';
+  expect(withoutRepeats(talk('Hi', 'Hello sir.', 'Latest model?', stuck, 'Stop that', stuck, 'Weather?'))).toEqual(talk('Hi', 'Hello sir.', 'Weather?'));
+  // Said once, said again to the same question, or a short "Done.": all normal.
+  for (const fine of [talk('Latest model?', stuck, 'Weather?'), talk('Who?', stuck, 'who?', stuck, 'Weather?'), talk('Mute', 'Done, sir.', 'Open Maps', 'Done, sir.', 'Thanks')])
+    expect(withoutRepeats(fine)).toEqual(fine);
 });

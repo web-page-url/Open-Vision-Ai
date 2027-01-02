@@ -74,3 +74,19 @@ export function deleteChat(id: string): Chats {
   const all = readChats();
   return write({ ...all, open: MAIN, list: all.list.filter((c) => c.id !== id) });
 }
+
+type Msg = { role: string; content: string };
+/**
+ * The talk to send along, without an answer the AI gave to different questions: seeing itself say
+ * it twice, a small model says it to everything, also after a restart (#570). Short ones ("Done.") stay.
+ */
+export function withoutRepeats<T extends Msg>(talk: T[]): T[] {
+  const asked = new Map<string, Set<string>>();
+  const key = (m: Msg) => m.content.trim().toLowerCase();
+  const stuck = (i: number) => talk[i]?.role === 'assistant' && (asked.get(key(talk[i]))?.size ?? 0) > 1;
+  talk.forEach((m, i) => {
+    if (m.role !== 'assistant' || m.content.length < 30 || talk[i - 1]?.role !== 'user') return;
+    asked.set(key(m), (asked.get(key(m)) ?? new Set()).add(key(talk[i - 1])));
+  });
+  return talk.filter((m, i) => !stuck(i) && !(m.role === 'user' && stuck(i + 1)));
+}

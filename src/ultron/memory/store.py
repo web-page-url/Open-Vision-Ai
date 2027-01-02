@@ -244,12 +244,10 @@ class LocalFactStore(FactStore):
     # -- persistence --------------------------------------------------------
 
     def _load(self) -> List[Fact]:
-        if not self._path.exists():
-            return []
         facts: List[Fact] = []
         try:
             text = self._path.read_text(encoding="utf-8")
-        except OSError:
+        except FileNotFoundError:
             return []
         for line in text.splitlines():
             line = line.strip()
@@ -315,7 +313,11 @@ class LocalFactStore(FactStore):
         if not self._path.exists():
             return []
         with _cross_process_lock(self._lock_path()):
-            return self._load()
+            try:
+                return self._load()
+            except OSError:
+                # Reads are best effort. A writer must never replace unread facts.
+                return []
 
     # -- FactStore API ------------------------------------------------------
 

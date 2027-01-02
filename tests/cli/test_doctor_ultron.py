@@ -51,6 +51,14 @@ def test_omniroute_up_and_down(monkeypatch):
     assert d._check_cloud_brain().status == "ok"
     monkeypatch.setattr(httpx, "get", answer(401))
     assert d._check_cloud_brain().message == "OmniRoute answers 401"
+    # Its model list wants a login, but chats need no key (#541).
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda url, **kw: answer(405 if "/chat/" in url else 401)(url, **kw),
+    )
+    assert d._check_cloud_brain().message == "OmniRoute answers"
+    monkeypatch.setattr(httpx, "get", answer(401))
     monkeypatch.setenv("OMNIROUTE_URL", "https://router.example.com/v1")
     assert "not contacted" in d._check_cloud_brain().message
     assert d._check_cloud_brain(probe_remote=True).message == "OmniRoute answers 401"

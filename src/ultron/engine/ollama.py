@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Dict, List
 
@@ -27,6 +28,10 @@ from ultron.engine._stubs import StreamChunk
 from ultron.first_run import ollama_host
 
 logger = logging.getLogger(__name__)
+
+_NO_MEMORY = re.compile(
+    r"out[- ]of[- ]memory|system memory|(failed|unable) to allocate"
+)
 
 # Qwen3 treats ``/think`` and ``/no_think`` as soft-switch control tokens that
 # toggle reasoning mode. Small models (e.g. qwen3:14b) fed a multi-line prompt
@@ -211,7 +216,13 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 f"Ollama not reachable at {self._host}"
             ) from exc
         except httpx.HTTPStatusError as exc:
-            body = exc.response.text[:500] if exc.response else ""
+            body = exc.response.text[:500]
+            if _NO_MEMORY.search(body):
+                logger.warning("Ollama, %s: %s", model, body)
+                raise RuntimeError(
+                    f"the AI model ({model}) needs more memory than is free. "
+                    "Close other programs, or choose a smaller model."
+                ) from exc
             raise RuntimeError(
                 f"Ollama returned {exc.response.status_code}: {body}"
             ) from exc

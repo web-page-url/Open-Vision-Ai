@@ -177,6 +177,24 @@ def test_omniroute_that_answers_garbage_counts_as_down(monkeypatch):
     assert ultron_brain._omniroute_models() is None
 
 
+@pytest.mark.parametrize("chat, up", [(405, True), (401, False), (404, False)])
+def test_a_refused_model_list_asks_the_chat_address(monkeypatch, chat, up):
+    """OmniRoute with a password hides its list but may still take chats (#541)."""
+    sent = []
+
+    def get(url, headers, timeout):
+        sent.append(headers)
+        code = chat if url.endswith("/v1/chat/completions") else 401
+        return httpx.Response(code, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(ultron_brain.httpx, "get", get)
+    monkeypatch.setenv("OMNIROUTE_API_KEY", "k")
+    assert ultron_brain._omniroute_models() == (
+        [ultron_brain.CLOUD_MODEL] if up else None
+    )
+    assert sent == [{"Authorization": "Bearer k"}] * 2
+
+
 def test_the_probe_never_hangs_the_hud(monkeypatch):
     """The HUD polls this: a dead port must fail fast, not hold the stats card."""
     seen = {}

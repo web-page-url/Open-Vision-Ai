@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import logging
 import uuid
+from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -22,6 +23,47 @@ router = APIRouter(prefix="/v1/connectors/upload", tags=["upload"])
 # ---------------------------------------------------------------------------
 
 _ALLOWED_EXTENSIONS = {".txt", ".md", ".csv", ".pdf", ".docx"}
+_MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB, matching api_routes.py
+_READ_CHUNK_BYTES = 1024 * 1024
+
+
+def _safe_filename(raw: Optional[str]) -> str:
+    """Strip any directory components from an uploaded filename."""
+    return Path((raw or "untitled").replace("\\", "/")).name or "untitled"
+
+
+def _file_extension(filename: str) -> str:
+    """Return lowercase extension including the leading dot, or ''."""
+    if "." not in filename:
+        return ""
+    return "." + filename.rsplit(".", 1)[-1].lower()
+
+
+async def _read_upload_bounded(
+    upload: UploadFile, max_bytes: Optional[int] = None
+) -> bytes:
+    """Read *upload* in chunks, rejecting payloads over *max_bytes* with 413."""
+    limit = _MAX_UPLOAD_BYTES if max_bytes is None else max_bytes
+    limit_label = (
+        f"{limit // (1024 * 1024)} MB" if limit >= 1024 * 1024 else f"{limit} bytes"
+    )
+    if upload.size is not None and upload.size > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File exceeds maximum upload size of {limit_label}",
+        )
+    buf = bytearray()
+    while True:
+        chunk = await upload.read(_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        if len(buf) + len(chunk) > limit:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds maximum upload size of {limit_label}",
+            )
+        buf.extend(chunk)
+    return bytes(buf)
 
 
 def _chunk_text(text: str, max_chars: int = 1000) -> List[str]:
@@ -158,24 +200,25 @@ async def ingest_files(
     title: Optional[str] = Form(None),
 ) -> IngestResponse:
     """Ingest uploaded files into the knowledge store."""
+    # Validate extensions and read all payloads before storing anything so a
+    # single bad or oversized file never leaves a partial batch ingested.
+    prepared: List[tuple[str, str, bytes]] = []
+    allowed = ", ".join(sorted(_ALLOWED_EXTENSIONS))
+    for upload in files:
+        filename = _safe_filename(upload.filename)
+        ext = _file_extension(filename)
+        if ext not in _ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unsupported file type: {ext}. Allowed: {allowed}",
+            )
+        data = await _read_upload_bounded(upload)
+        prepared.append((filename, ext, data))
+
     store = _get_store()
     total_chunks = 0
 
-    for upload in files:
-        filename = upload.filename or "untitled"
-        ext = ""
-        if "." in filename:
-            ext = "." + filename.rsplit(".", 1)[-1].lower()
-
-        if ext not in _ALLOWED_EXTENSIONS:
-            allowed = ", ".join(sorted(_ALLOWED_EXTENSIONS))
-            raise HTTPException(
-                status_code=400,
-                detail=(f"Unsupported file type: {ext}. Allowed: {allowed}"),
-            )
-
-        data = await upload.read()
-
+    for filename, ext, data in prepared:
         # Parse content based on extension
         if ext in (".txt", ".md", ".csv"):
             try:

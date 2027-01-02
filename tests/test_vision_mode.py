@@ -150,3 +150,47 @@ def test_a_failed_vision_model_is_skipped_for_a_while(monkeypatch):
     assert vision_mode.look(JPEG, "what?") == "an apple"
     assert vision_mode.look(JPEG, "what?") == "an apple"
     assert tried == ["m1"]  # the second look went straight to the local model
+
+
+def test_a_model_that_keeps_failing_is_asked_less_and_less(monkeypatch):
+    """Down for hours, a provider cost up to 15 s on every look, 2 minutes apart."""
+    import httpx
+
+    from ultron.server import cloud_router
+
+    clock, asked, status = [10_000.0], [], [503]
+
+    def post(url, **kwargs):
+        asked.append(clock[0])
+        request = httpx.Request("POST", url)
+        if not status[0]:
+            raise httpx.ConnectError("offline", request=request)
+        if status[0] != 200:
+            return httpx.Response(status[0], request=request)
+        body = {"choices": [{"message": {"content": "a cup"}}]}
+        return httpx.Response(200, json=body, request=request)
+
+    monkeypatch.setattr(vision_mode, "CLOUD", [("https://x.test/v1", "K", "m")])
+    monkeypatch.setattr(vision_mode, "_DOWN", {})
+    monkeypatch.setattr(vision_mode, "_FAILED", {})
+    monkeypatch.setattr(cloud_router, "_load_keys", lambda: {"K": "k"})
+    monkeypatch.setattr(vision_mode.httpx, "post", post)
+    monkeypatch.setattr(vision_mode.time, "time", lambda: clock[0])
+
+    def look_every(seconds, times):
+        asked.clear()
+        for _ in range(times):
+            vision_mode.look("/9j/2wBDAAMCAgM=", "?", local=False)
+            clock[0] += seconds
+        return [int(b - a) for a, b in zip(asked, asked[1:])]
+
+    assert look_every(60, 120) == [120, 240, 480, 960, 1800, 1800]
+    status[0] = 200
+    clock[0] += 1800
+    assert vision_mode.look("/9j/2wBDAAMCAgM=", "?", local=False) == "a cup"
+    status[0] = 503  # it answered in between: back to the short pause
+    assert look_every(60, 4) == [120]
+    for passing in (0, 429):  # offline, or a rate limit: soon over, so no long pause
+        status[0] = passing
+        clock[0] += 1800
+        assert look_every(60, 8) == [120, 120, 120]

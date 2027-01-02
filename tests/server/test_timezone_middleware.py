@@ -31,6 +31,17 @@ def _app() -> FastAPI:
     return app
 
 
+@pytest.mark.asyncio
+async def test_mixed_case_header_in_raw_asgi_scope() -> None:
+    # TestClient normalizes header names before the middleware sees them.
+    async def app(scope, receive, send):
+        assert resolve_timezone("Europe/Paris")[0] == "Asia/Tokyo"
+
+    scope = {"type": "http", "headers": [(b"X-OpenJarvis-Timezone", b"Asia/Tokyo")]}
+    await TimezoneMiddleware(app)(scope, None, None)
+    assert resolve_timezone("Europe/Paris")[0] == "Europe/Paris"
+
+
 def test_header_sets_zone_for_the_request() -> None:
     client = TestClient(_app())
     r = client.get("/tz", headers={"X-OpenJarvis-Timezone": "Africa/Cairo"})

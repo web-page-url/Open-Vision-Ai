@@ -4,8 +4,9 @@ import { useLocation, useNavigate } from 'react-router';
 import { CalendarCheck2, Check, ChevronDown, Command, Copy, Crosshair, Download, Eye, History, LayoutGrid, Mic, MicOff, Power, Send, Settings2, Sparkles, Square, Trash2, Upload, Users, Volume2, X } from 'lucide-react';
 import { authHeaders, fetchUltronDiagnostics, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { cameraCommand, checkLink, dropQueue, fetchHistory, hub, hudListening, isSynced, listenOnce, loadLink, localModel, logTurn, LOOK_SAID, askedLook, lookCommand, onNativePhone, onPhone, onWebPhone, saveLink, setupLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
-import { conversation, deleteChat, MAIN, MAX_LINES, newChat, openChat, readChats, renameChat, saveTurn, setLines, switchChat, type ChatLine, type Chats } from '../lib/chats';
+import { conversation, deleteChat, MAIN, MAX_LINES, newChat, openChat, readChats, renameChat, saveTurn, setLines, switchChat, withoutRepeats, type ChatLine, type Chats } from '../lib/chats';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
+import { isAccentHex, isGreyish, readableAccent } from '../lib/accent';
 import { awake, giveUp, playOut } from '../lib/awake';
 import { isHindi, replyIn, replyLanguage } from '../lib/language';
 import { isBargeIn, isPastEcho, shouldBargeIn, STOP_WORDS } from '../lib/echo';
@@ -212,6 +213,12 @@ export type Settings = {
   bargeIn: boolean; // talking while Ultron speaks interrupts it
   look: Look; // phone: what Ultron opens with; by voice or the button it changes until you close it
   orb: 'neural' | 'classic'; // neural = v3 particle orb (WebGL), classic = filament web
+  // Settings -> Appearance. The defaults are the HUD as it has always looked.
+  accentHex: string; // a picked colour; '' = the preset named by `accent`
+  glow: boolean; // glow on the name, rings, lights and buttons that are on
+  wash: boolean; // the accent-tinted wash behind the HUD and on the panels
+  brackets: boolean; // corner brackets on panels
+  grid: boolean; // background grid
 };
 
 const DEFAULTS: Settings = {
@@ -233,7 +240,25 @@ const DEFAULTS: Settings = {
   bargeIn: true,
   look: 'orb',
   orb: 'neural',
+  accentHex: '',
+  glow: true,
+  wash: true,
+  brackets: true,
+  grid: true,
 };
+
+/** Settings -> Appearance switches. Each is on by default; one that is off adds a jv-no-* class to the HUD. */
+const APPEARANCE_TOGGLES = ['glow', 'wash', 'brackets', 'grid'] as const;
+const appearanceClasses = (s: Settings) => APPEARANCE_TOGGLES.filter((k) => !s[k]).map((k) => ` jv-no-${k}`).join('');
+/** The accent on screen: the preset, or the picked colour kept readable on the dark HUD. */
+const accentOf = (s: Settings) =>
+  s.accentHex
+    ? readableAccent(s.accentHex)
+    : s.accent in ACCENTS
+      ? ACCENTS[s.accent as Accent].c
+      : /^#[0-9a-f]{6}$/i.test(s.accent)
+        ? s.accent
+        : ACCENTS.ultron.c;
 
 const LOCAL_MODEL = 'qwen3.5:2b'; // "Local only" in the settings; localModel() has the real name
 const ONSET_MS = 120;
@@ -282,6 +307,8 @@ function loadSettings(): Settings {
     // Phone, once: everyone starts with the neural orb, then chooses their own default in Settings.
     if (onPhone() && !saved.look) Object.assign(saved, { look: 'orb', orb: 'neural' });
     if (!HAS_BROWSER_VOICE && !onNativePhone() && saved.engine === 'browser') saved.engine = 'ultron'; // it would be silent
+    if ('accentHex' in saved && saved.accentHex !== '' && !isAccentHex(saved.accentHex)) delete saved.accentHex;
+    for (const k of APPEARANCE_TOGGLES) if (k in saved && typeof saved[k] !== 'boolean') delete saved[k];
     return { ...DEFAULTS, ...saved };
   } catch {
     return DEFAULTS;
@@ -311,7 +338,7 @@ function systemPrompt(s: Settings, pOrBrief: PersonaMeta | boolean = DEFAULT_PER
     'Never call yourself Nemotron, Gemini, Qwen, Gemma or any model name, and never mention NVIDIA, Google, Alibaba or OpenAI as your creator. ' +
     `If asked who you are or who made you, say: I am ${p.name}, an Artificial Intelligence created by your creator. ` +
     // Without this it gave that line to every question about OmniRoute, models or speed.
-    'Questions about your setup are not that question: say plainly that you run on free cloud models through OmniRoute, ' +
+    `Questions about your setup are not that question: say plainly that you run on ${onNativePhone() && !isSynced() ? 'the AI chosen in this app’s Settings' : 'free cloud models through OmniRoute'}, ` +
     'and if asked for something you have no tool for (like testing model speeds), say so in one sentence. ' +
     'Speech-to-text can mishear; if a request looks garbled, briefly ask the user to repeat it. ' +
     `${language} ${length} Never use markdown, lists, code blocks or emoji. ` +
@@ -1554,7 +1581,8 @@ export function UltronPage() {
       const looked = onNativePhone() && !isSynced() ? (visionRef.current ? '' : HANDS_NOTE) + memoryNote() + (await facts(text, abort.signal)) : '';
       if (runId !== runIdRef.current) return;
       const language = replyIn(text, s.lang);
-      const messages = [{ role: 'system', content: systemPrompt(s, p) + looked + language }, ...personaTurn, ...historyRef.current.slice(-HISTORY_LIMIT)];
+      const talk = withoutRepeats(historyRef.current.slice(-HISTORY_LIMIT));
+      const messages = [{ role: 'system', content: systemPrompt(s, p) + looked + language }, ...personaTurn, ...talk];
 
       let activeSpeaker = p;
       let isCouncilTurn = false;
@@ -1821,7 +1849,7 @@ export function UltronPage() {
         setLocal(route.name === 'Gemma');
         try {
           // Gemma gets the short rules and no worked example: every word costs it time.
-          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, true) + looked + language }, ...historyRef.current.slice(-HISTORY_LIMIT)] : messages;
+          const asked = route.name === 'Gemma' ? [{ role: 'system', content: systemPrompt(s, true) + looked + language }, ...talk] : messages;
           for await (const delta of answer(route, asked, image, abort.signal)) {
             if (runId !== runIdRef.current) return;
             feed(delta);
@@ -2472,7 +2500,12 @@ export function UltronPage() {
           sinceWake: pDemo ? (state === 'wake' ? pDemo.local : Infinity) : tour ? tour.sinceWake : (t - o.wakeAt) / 1000,
           sinceDone: tour ? tour.sinceDone : (t - o.doneAt) / 1000,
           sinceSwitch: (t - o.switchAt) / 1000,
-          accent: resolveAccentHex(settingsRef.current.accent, personaRef.current),
+          accent: (() => {
+            const c = settingsRef.current.accentHex
+              ? accentOf(settingsRef.current)
+              : resolveAccentHex(settingsRef.current.accent, personaRef.current);
+            return isGreyish(c) ? ACCENTS.ultron.c : c;
+          })(),
         });
         return;
       }
@@ -2480,7 +2513,9 @@ export function UltronPage() {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, size, size);
       const c = size / 2;
-      const col = resolveAccentHex(settingsRef.current.accent, personaRef.current);
+      const col = settingsRef.current.accentHex
+        ? accentOf(settingsRef.current)
+        : resolveAccentHex(settingsRef.current.accent, personaRef.current);
 
       // Ultron's mind: synapses fire on each change of state, with the voice, and nonstop while thinking
       if (p !== lastPhase) {
@@ -2593,7 +2628,7 @@ export function UltronPage() {
   }, [switchPersona]);
 
   // ------------------------------------------------------------------- view
-  const accent = resolveAccentHex(settings.accent, persona);
+  const accent = settings.accentHex ? accentOf(settings) : resolveAccentHex(settings.accent, persona);
   const listening = (!!streamRef.current || phoneEarsRef.current) && phase !== 'idle';
   const statusText = {
     idle: 'Standby',
@@ -2609,7 +2644,7 @@ export function UltronPage() {
 
   return (
     <div
-      className={`jv ${onPhone() ? 'jv-phone' : ''} jv-${phase} jv-look-${shown} ${councilView ? 'jv-council-active' : ''} ${vision && !onPhone() && visionFloat === 'none' ? 'jv-vision-full' : ''} ${vision && visionFloat === 'app' ? 'jv-vision-mini' : ''}`}
+      className={`jv ${onPhone() ? 'jv-phone' : ''} jv-${phase} jv-look-${shown} ${councilView ? 'jv-council-active' : ''} ${vision && !onPhone() && visionFloat === 'none' ? 'jv-vision-full' : ''} ${vision && visionFloat === 'app' ? 'jv-vision-mini' : ''}${appearanceClasses(settings)}`}
       style={{ '--acc': accent } as React.CSSProperties}
     >
       {vision && onPhone() && <PhoneVision cam={cam} onCam={setCam} onExit={() => setVision(false)} onAsk={ask} />}
@@ -3572,14 +3607,50 @@ export function UltronPage() {
                 {(Object.keys(ACCENTS) as Accent[]).map((k) => (
                   <button
                     key={k}
-                    className={settings.accent === k ? 'on' : ''}
+                    className={settings.accent === k && !settings.accentHex ? 'on' : ''}
                     style={{ '--sw': ACCENTS[k].c } as React.CSSProperties}
-                    onClick={() => update({ accent: k })}
+                    onClick={() => update({ accent: k, accentHex: '' })}
                     aria-label={ACCENTS[k].label}
-                    aria-pressed={settings.accent === k}
+                    aria-pressed={settings.accent === k && !settings.accentHex}
                   />
                 ))}
               </div>
+              <div className="jv-custom">
+                <label className="jv-check">
+                  <input
+                    type="color"
+                    value={settings.accentHex || resolveAccentHex(settings.accent, persona)}
+                    onChange={(e) => update({ accentHex: e.target.value.toLowerCase() })}
+                  />
+                  Custom colour
+                </label>
+                {settings.accentHex && (
+                  <button type="button" className="jv-reset" onClick={() => update({ accentHex: '' })}>
+                    Use {settings.accent in ACCENTS ? ACCENTS[settings.accent as Accent].label : persona.name}
+                  </button>
+                )}
+              </div>
+              {settings.accentHex && accent !== settings.accentHex && <small className="jv-hint">Shown as {accent} so text in it stays readable.</small>}
+            </fieldset>
+
+            <fieldset>
+              <legend>Appearance</legend>
+              <label className="jv-check">
+                <input type="checkbox" checked={settings.glow} onChange={(e) => update({ glow: e.target.checked })} />
+                Glow on the name, rings, lights and active buttons
+              </label>
+              <label className="jv-check">
+                <input type="checkbox" checked={settings.wash} onChange={(e) => update({ wash: e.target.checked })} />
+                Colour wash behind the HUD and on panels
+              </label>
+              <label className="jv-check">
+                <input type="checkbox" checked={settings.brackets} onChange={(e) => update({ brackets: e.target.checked })} />
+                Corner brackets on panels
+              </label>
+              <label className="jv-check">
+                <input type="checkbox" checked={settings.grid} onChange={(e) => update({ grid: e.target.checked })} />
+                Background grid
+              </label>
             </fieldset>
 
             <label>
@@ -3646,7 +3717,7 @@ export function UltronPage() {
                 <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
                   <option value="ultron">{persona.name} (Edge neural voice)</option>
                   {HAS_BROWSER_VOICE && <option value="browser">Instant (browser neural voices)</option>}
-                  <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
+                  <option value="kokoro">Kokoro (local, 8 voices, ~3 s per sentence)</option>
                 </select>
               </Tip>
             </label>
@@ -3665,7 +3736,7 @@ export function UltronPage() {
                     ))}
                 </select>
               </label>
-            ) : (
+            ) : settings.engine === 'kokoro' && ( // the Ultron engine has one voice (#556)
               <label>
                 Voice
                 <select value={settings.kokoroVoice} onChange={(e) => update({ kokoroVoice: e.target.value })}>
@@ -4464,8 +4535,8 @@ const CSS = `
 .jv-drawer input[type=range]{accent-color:var(--acc);height:28px}
 .jv-check{flex-direction:row!important;align-items:center;gap:12px!important;min-height:44px;color:var(--text)!important}
 .jv-check input{width:20px;height:20px;accent-color:var(--acc)}
-.jv-swatches{display:flex;flex-wrap:wrap;gap:10px}
-.jv-swatches button{width:44px;height:44px;border-radius:50%;border:2px solid transparent;background:var(--sw);cursor:pointer;box-shadow:0 0 12px color-mix(in srgb,var(--sw) 50%,transparent)}
+.jv-swatches{display:flex;gap:12px;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;padding:2px 2px 8px;scrollbar-width:thin;scrollbar-color:var(--line) transparent;overscroll-behavior-x:contain}
+.jv-swatches button{flex:0 0 44px;width:44px;height:44px;border-radius:50%;border:2px solid transparent;background:var(--sw);cursor:pointer;box-shadow:0 0 12px color-mix(in srgb,var(--sw) 50%,transparent)}
 .jv-swatches button.on{border-color:#fff}
 .jv-reset{height:44px;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--muted);cursor:pointer}
 .jv-reset:hover{color:var(--text);border-color:var(--acc)}
@@ -4633,4 +4704,17 @@ const CSS = `
   .jv-rings,.jv-eq span,.jv-council-eq span{transform:none!important}
   .jv-scrim,.jv-drawer{animation:none}
 }
+.jv-custom{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.jv-custom .jv-reset{padding:0 14px}
+.jv-check input[type=color]{width:44px;height:44px;padding:2px;border:1px solid var(--line);border-radius:10px;background:transparent;cursor:pointer}
+/* Settings -> Appearance. Nothing here applies at the defaults; each class turns one thing off. */
+.jv-no-glow .jv-brand{text-shadow:none}
+.jv-no-glow .jv-rings,.jv-no-glow .jv-track svg,.jv-no-glow .jv-ring .fg{filter:none}
+.jv-no-glow .jv-vis-pill:hover,.jv-no-glow .jv-vis-pill.jv-on,.jv-no-glow .jv-track::before,.jv-no-glow .jv-mini b::before,.jv-no-glow .jv-dot,
+.jv-no-glow .jv-pulse-listening,.jv-no-glow .jv-pulse-thinking,.jv-no-glow .jv-pulse-speaking,.jv-no-glow .jv-mic.on,.jv-no-glow .jv-voice li.rec,
+.jv-no-glow .jv-sev-dot,.jv-no-glow .jv-checks li span,.jv-no-glow .jv-swatches button{box-shadow:none}
+.jv.jv-no-wash{background:var(--bg)}
+.jv-no-wash .jv-panel{background:var(--panel)}
+.jv-no-brackets .jv-panel::before,.jv-no-brackets .jv-panel::after{content:none}
+.jv-no-grid .jv-grid{display:none}
 `;
